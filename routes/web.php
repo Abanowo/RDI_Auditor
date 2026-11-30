@@ -6,6 +6,7 @@ use App\Http\Controllers\IngresoConciliadoController;
 use App\Http\Controllers\ControlProveedoresController;
 use App\Http\Controllers\CotizacionController;
 use App\Http\Controllers\PlantillaProductoController;
+use App\Models\Importacion;
 
 /*
 |--------------------------------------------------------------------------
@@ -137,6 +138,9 @@ Route::delete('/cotizacion-terminos/{termino}', [CotizacionController::class, 't
 Route::get('/datos-usuario-actual', function () {
     return response()->json(auth()->user());
 });
+
+Route::get('importaciones/{importacion}/texto-correo', fn (Importacion $importacion) => $importacion->respuestaTextoCorreo())
+    ->name('importaciones.texto-correo');
 
 // Atrapa cualquier URL que no coincida con las de arriba y le entrega el control a Vue Router.
 Route::get('/{any}', function () {
