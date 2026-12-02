@@ -1317,7 +1317,9 @@ class IngresoConciliadoController extends Controller
                     }
                 }
 
+                // Facturas de honorarios y notas de cargo: lo facturado, lo pagado antes y lo pendiente
                 $this->adjuntarFacturasHonorarios($resultados, $sucursalBuscada, $request->input('ingreso_id'));
+
                 // [LOG TEMPORAL]
                 Log::info('[ZLO] Resultado final', [
                     'impuestos'        => $resultados['impuestos'],
@@ -1360,6 +1362,8 @@ class IngresoConciliadoController extends Controller
             $colFacturaSC      = 8; // Columna I
 
             $bloquesEncontrados = [];
+            $pedimentoRespaldo = []; // pedimento con que se encontró cada bloque por el respaldo
+
             foreach ($bloques as $bloque) {
                 foreach ($bloque as $fila) {
                     $celdaPedimento = $fila[$colPedimentoSheet] ?? '';
@@ -1374,7 +1378,49 @@ class IngresoConciliadoController extends Controller
                 }
             }
 
+            // Respaldo: pedimentos de 7 dígitos que en el Sheet están en otra columna.
+            // Los folios cortos NO entran aquí, para no confundirlos con facturas de proveedores.
             if (empty($bloquesEncontrados)) {
+                $pedimentosBuscados = array_values(array_filter($terminosBuscados, function ($t) {
+                    return preg_match('/^\d{7}$/', trim((string) $t)) === 1;
+                }));
+
+                if (!empty($pedimentosBuscados)) {
+                    foreach ($bloques as $bloque) {
+                        foreach ($bloque as $fila) {
+                            foreach ($fila as $celda) {
+                                foreach ($pedimentosBuscados as $ped) {
+                                    if ($this->celdaCoincide($celda, $ped)) {
+                                        $bloquesEncontrados[] = $bloque;
+                                        $pedimentoRespaldo[count($bloquesEncontrados) - 1] = $ped;
+                                        continue 4; // siguiente bloque
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (empty($bloquesEncontrados)) {
+                $apariciones = [];
+                foreach ($bloques as $bloque) {
+                    foreach ($bloque as $fila) {
+                        foreach ($fila as $idxCol => $celda) {
+                            foreach ($terminosBuscados as $termino) {
+                                if ($termino !== '' && str_contains(strtoupper((string) $celda), strtoupper($termino))) {
+                                    $apariciones[] = ['columna' => $idxCol, 'celda' => $celda, 'cliente' => $fila[1] ?? ''];
+                                }
+                            }
+                        }
+                    }
+                }
+                Log::info('[buscarEnSheet] Sin bloques', [
+                    'sucursal'    => $sucursalBuscada,
+                    'terminos'    => $terminosBuscados,
+                    'apariciones' => array_slice($apariciones, 0, 20),
+                ]);
+
                 return response()->json(['error' => 'No se encontró información para los folios ingresados.'], 404);
             }
 
@@ -1421,9 +1467,17 @@ class IngresoConciliadoController extends Controller
                 'metodo_pago' => 'PUE'
             ];
 
-            foreach ($bloquesEncontrados as $bloqueFinal) {
+            foreach ($bloquesEncontrados as $idxBloque => $bloqueFinal) {
 
-                $folioFacturaEnSheet = trim($bloqueFinal[0][8] ?? '');
+                // Folio de la columna I: el primero no vacío del bloque (puede no estar en el primer renglón)
+                $folioFacturaEnSheet = '';
+                foreach ($bloqueFinal as $filaFolio) {
+                    $valorFolio = trim($filaFolio[$colFacturaSC] ?? '');
+                    if ($valorFolio !== '' && !str_contains($valorFolio, '$')) {
+                        $folioFacturaEnSheet = $valorFolio;
+                        break;
+                    }
+                }
 
                 $pedimentoReal = '';
                 foreach ($bloqueFinal as $fila) {
@@ -1440,6 +1494,11 @@ class IngresoConciliadoController extends Controller
                         $pedimentoReal = $candidato; // ¡Pedimento puro rescatado!
                         break;
                     }
+                }
+
+                // Si el bloque se encontró por el respaldo y la columna C está vacía, se usa el pedimento buscado
+                if (empty($pedimentoReal) && !empty($pedimentoRespaldo[$idxBloque])) {
+                    $pedimentoReal = $pedimentoRespaldo[$idxBloque];
                 }
 
                 if (!empty($pedimentoReal)) {
@@ -1482,6 +1541,7 @@ class IngresoConciliadoController extends Controller
                         ->orderBy('operaciones_exportacion.id_exportacion', 'desc')
                         ->get();
 
+                    // Solo se toma una operación de la sucursal buscada (por id de sucursal o por texto)
                     if ($esExpoSucursal) {
                         // Sucursales EXPO: primero exportación, si no hay, importación
                         $expo = $this->elegirOperacionDeSucursal($exposCandidatas, $ciudadBase, $terminosSucursal);
@@ -1533,6 +1593,7 @@ class IngresoConciliadoController extends Controller
                 $op_prov_llc = null;
                 $op_fac_llc = null;
                 $resXml = null;
+                $folioXmlOperacion = null;
 
                 // Honorarios según el Sheet: respaldo si no se encuentra el XML de la factura
                 $op_honorariosSheet = 0;
@@ -1544,13 +1605,6 @@ class IngresoConciliadoController extends Controller
                 }
 
                 if ($quiereNotaCargo) {
-                    $op_honorariosSheet = 0;
-                    foreach ($bloqueFinal as $filaHon) {
-                        $conceptoHon = strtoupper(trim($filaHon[3] ?? ''));
-                        if (str_contains($conceptoHon, 'HONORARIO')) {
-                            $op_honorariosSheet += (float) filter_var($filaHon[6] ?? '0', FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
-                        }
-                    }
                     $clientesDesgloseNL = ['CENTRO ABARROTERO DEL BAJIO', 'ALMACENADORA Y MAQUILAS', 'ALMACENADORAS Y MAQUILA', 'ALMACENADORAS Y MAQUILAS', 'SURTIDORA DEL BAJIO'];
 
                     $esLaredo = str_contains($sucursalBuscada, 'LAREDO');
@@ -1646,11 +1700,6 @@ class IngresoConciliadoController extends Controller
                     if (!empty($folioFacturaEnSheet) || !empty($pedimentoReal)) {
                         $folioLimpio = preg_replace('/[^0-9]/', '', $folioFacturaEnSheet);
 
-                        if ($op_honorarios <= 0 && $op_honorariosSheet > 0 && ($quiereCFDI || $quiereNotaCargo)) {
-                            $op_honorarios = round($op_honorariosSheet, 2);
-                            $resultados['honorarios'] += $op_honorarios;
-                        }
-
                         if ($idOp) {
                             $archivos = [];
 
@@ -1720,6 +1769,7 @@ class IngresoConciliadoController extends Controller
                                 }
                                 if ($folioXmlBlock) {
                                     $resultados['folio_sc'][] = $folioXmlBlock;
+                                    $folioXmlOperacion = $folioXmlBlock;
                                 }
 
                                 // [LOG] Por qué no se tomaron honorarios del XML
@@ -1747,7 +1797,23 @@ class IngresoConciliadoController extends Controller
                     $resultados['honorarios'] += $op_honorarios;
                 }
 
-                if ($idOp) {
+                // Folio para el control de pagos parciales: columna I → folio del XML → pedimento
+                $folioControl = $this->normalizarFolioFactura($folioFacturaEnSheet);
+                if ($folioControl === '' && !empty($folioXmlOperacion)) {
+                    $folioControl = $this->normalizarFolioFactura($folioXmlOperacion);
+                }
+                if ($folioControl === '' && !empty($pedimentoReal)) {
+                    // Últimos 7 dígitos (quita la patente si viene pegada: "3711-6000769" → "6000769")
+                    $digitosPedimento = preg_replace('/\D/', '', $pedimentoReal);
+                    if (strlen($digitosPedimento) >= 7) {
+                        $folioControl = substr($digitosPedimento, -7);
+                    }
+                }
+
+                // Se agrega aunque la operación no exista en el sistema, para conservar el folio
+                if ($idOp || $folioControl !== '') {
+                    $opType = $opType ?: 'GENERICO';
+
                     if ($isTransportacticsGlobal) {
                         $op_cfdi = $op_flete;
                         $op_gpc = 0;
@@ -1760,8 +1826,8 @@ class IngresoConciliadoController extends Controller
                     $resultados['operaciones'][] = [
                         'id'                  => $idOp,
                         'type'                => $opType,
-                        'folio'               => $folioFacturaEnSheet,
-                        'folio_factura'       => $this->normalizarFolioFactura($folioFacturaEnSheet) ?: null,
+                        'folio'               => $folioFacturaEnSheet !== '' ? $folioFacturaEnSheet : $folioControl,
+                        'folio_factura'       => $folioControl !== '' ? $folioControl : null,
                         'pedimento'           => $pedimentoReal,
                         'monto_cfdi'          => round($op_cfdi, 2),
                         'monto_gpc'           => round($op_gpc, 2),
@@ -1791,9 +1857,12 @@ class IngresoConciliadoController extends Controller
             }
 
             $resultados['pedimento_detectado'] = implode(', ', array_unique((array) $resultados['pedimento_detectado']));
-            $resultados['folio_sc'] = implode(', ', array_unique((array) $resultados['folio_sc']));
+            $resultados['folio_sc'] = implode(', ', array_unique(array_filter((array) $resultados['folio_sc'])));
 
-            $resultados['operaciones'] = collect($resultados['operaciones'])->unique('folio')->values()->all();
+            // Deduplicar por operación y folio (antes era solo por folio y se juntaban operaciones sin folio)
+            $resultados['operaciones'] = collect($resultados['operaciones'])->unique(function ($op) {
+                return ($op['type'] ?? '') . '-' . ($op['id'] ?? '') . '-' . ($op['folio_factura'] ?? $op['folio'] ?? '');
+            })->values()->all();
 
             $montoGarantias = floatval($resultados['garantias'] ?? 0);
             $montoNaviera = floatval($resultados['desglose_naviera'] ?? 0);
@@ -1814,7 +1883,7 @@ class IngresoConciliadoController extends Controller
                 }
             }
 
-            // Facturas de honorarios: lo facturado, lo pagado antes y lo pendiente
+            // Facturas de honorarios y notas de cargo: lo facturado, lo pagado antes y lo pendiente
             $this->adjuntarFacturasHonorarios($resultados, $sucursalBuscada, $request->input('ingreso_id'));
 
             return response()->json($resultados);
