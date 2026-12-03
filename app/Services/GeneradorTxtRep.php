@@ -373,6 +373,28 @@ class GeneradorTxtRep
 
         return null;
     }
+     /**
+     * Cuenta y alias de Contpaqi del banco receptor del ingreso.
+     * Regresa ['cuenta' => ..., 'alias' => ...] o null si el banco no está en el catálogo.
+     */
+    public function bancoContpaqi(?string $bancoReceptor): ?array
+    {
+        $catalogo = [
+            'BBVA REC NOG 2749'       => ['cuenta' => '0167692749',  'alias' => 'BANCOMER RECEPTORA 2749'],
+            'BBVA REC LRD 1199'       => ['cuenta' => '0105831199',  'alias' => 'BBVA RECEPTORA NUEVO LAREDO 1199'],
+            'BBVA REC TIJ 1465'       => ['cuenta' => '0196951465',  'alias' => 'BBVA RECAUDADORA TIJUANA'],
+            'BBVA REC MXL 2461'       => ['cuenta' => '0113642461',  'alias' => 'BBVA RECEPTORA MEXICALI 2461'],
+            'SANTANDER REC ZLO'       => ['cuenta' => '6550996937',  'alias' => 'SANTANDER RECAUD ZLO'],
+            'SANTANDER REC VER'       => ['cuenta' => '6551053646',  'alias' => 'SANTANDER RECAUD VERACRUZ'],
+            'SANTANDER DLLS NOG 2628' => ['cuenta' => '8250084262',  'alias' => 'SANTANDER DLLS 2628'],
+            'SANTANDER DLLS ZLO 6205' => ['cuenta' => '82501136205', 'alias' => 'SANTANDER DLLS ZLO 6205'],
+        ];
+
+        // Mismo formato que el catálogo: mayúsculas y espacios sencillos ("Santander Rec Zlo " → "SANTANDER REC ZLO")
+        $clave = strtoupper(trim(preg_replace('/\s+/', ' ', (string) $bancoReceptor)));
+
+        return $catalogo[$clave] ?? null;
+    }
 
     // =====================================================================
     // PASO 1: CLIENTE (renglones 1 al 31)
@@ -436,10 +458,6 @@ class GeneradorTxtRep
         $lineas[] = $this->linea('cteESTADO', $this->mayus($this->campo($c, 'cteESTADO')), 60);
         $lineas[] = $this->linea('ctePAIS', strtoupper($this->campo($c, 'ctePAIS')), 60);
         $lineas[] = $this->linea('cteTELEFONO', preg_replace('/[^0-9()]/', '', $this->campo($c, 'cteTELEFONO')), 15);
-        $lineas[] = $this->linea('cteBANCOCLAVESAT', $banco['clave_sat'] ?? '', 3);
-        $lineas[] = $this->linea('cteBANCOCUENTA', $banco['cuenta'] ?? '', 30);
-        $lineas[] = $this->linea('cteBANCOALIAS', $banco ? $this->mayus($banco['banco']) : '', 60);
-        $lineas[] = $this->linea('cteBANCOCLABE', $banco['clabe'] ?? '', 20);
         $lineas[] = $this->linea('cteTEXTOEXTRA1', '', 50);
         $lineas[] = $this->linea('cteTEXTOEXTRA2', '', 50);
         $lineas[] = $this->linea('cteTEXTOEXTRA3', '', 50);
@@ -499,7 +517,6 @@ class GeneradorTxtRep
         $lineas[] = $this->linea('encDOCUMENTO', $conceptoPago, 30);
         $lineas[] = $this->linea('encSERIE', $this->soloCodigo($seriePago), 7);
         $lineas[] = $this->linea('encTIPOCAMBIO', $this->formatearTipoCambio($moneda === 1 ? 1 : $tipoCambio), 8);
-        $lineas[] = $this->linea('encFOLIOVENTA', $this->soloAlfanumerico((string) ($datos['folio_venta'] ?? '')), 20);
         $lineas[] = $this->linea('encOBSERVACION', (string) ($datos['observacion'] ?? ''), 250);
         $lineas[] = $this->linea('encTEXTOEXTRA1', (string) ($datos['banco_receptor'] ?? ''), 50);
         $lineas[] = $this->linea('encTEXTOEXTRA2', '', 50);
