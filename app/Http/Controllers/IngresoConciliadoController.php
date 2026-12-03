@@ -3872,7 +3872,379 @@ class IngresoConciliadoController extends Controller
         return strtoupper((string) ($ingreso->estado_envio ?? '')) === 'ENVIADO' || !empty($ingreso->timbrado);
     }
 
-        /**
+    /**
+     * Descarga en Excel la pestaña "Pagos a proveedores" del desglose de un ingreso.
+     * GET /ingresos-conciliados/{id}/desglose/excel
+     */
+    public function exportarDesgloseExcel($id)
+    {
+        try {
+            $ingreso = $this->obtenerIngresoParaDesglose($id);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            return response()->json(['error' => 'El ingreso solicitado no existe.'], 404);
+        }
+
+        try {
+            if ($this->detectarTipoDesglose($ingreso->sucursal_origen) !== 'general') {
+                return response()->json(['error' => 'Este ingreso no maneja pagos a proveedores.'], 422);
+            }
+
+            $filas      = $this->obtenerFilasDesglose($ingreso->id);
+            $monedaBase = $this->detectarMonedaIngreso($ingreso->banco_receptor);
+            $bloques    = $this->bloquesPagosProveedor($filas, $monedaBase);
+
+            if (empty($bloques)) {
+                return response()->json(['error' => 'No hay pagos a proveedores con monto o proveedor para descargar.'], 422);
+            }
+
+            $libro = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+            $libro->getProperties()->setCreator('InTactics')->setTitle('Pagos a proveedores');
+
+            $hoja = $libro->getActiveSheet();
+            $hoja->setTitle('Pagos a proveedores');
+
+            $azul       = 'FF2A3A4D';
+            $grisBorde  = 'FFD1D5DB';
+            $grisFuerte = 'FF9CA3AF';
+            $formatoMonto = '#,##0.00';
+            $tipoTexto  = \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING;
+
+            $relleno = function ($argb) {
+                return ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['argb' => $argb]];
+            };
+            $bordesFinos = [
+                'allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN, 'color' => ['argb' => $grisBorde]],
+            ];
+            $bordeSuperiorGrueso = [
+                'top' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_MEDIUM, 'color' => ['argb' => $grisFuerte]],
+            ];
+            $centro    = \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER;
+            $derecha   = \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_RIGHT;
+            $enMedio   = \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER;
+
+            // Anchos: A Sucursal, B Cliente, C Pedimento, D PXCC, E Proveedor, F Factura P., G Monto, H Moneda, I Factura SC, J Estatus
+            $anchos = ['A' => 10, 'B' => 34, 'C' => 16, 'D' => 18, 'E' => 32, 'F' => 18, 'G' => 16, 'H' => 10, 'I' => 16, 'J' => 18];
+            foreach ($anchos as $columna => $ancho) {
+                $hoja->getColumnDimension($columna)->setWidth($ancho);
+            }
+
+            $sucursalCorta = $this->sucursalCortaDesglose($ingreso->sucursal_origen);
+            $cliente       = (string) ($ingreso->cliente_nombre ?: 'Sin nombre');
+
+            // Encabezado del reporte
+            $hoja->mergeCells('A1:J1');
+            $hoja->setCellValue('A1', 'Pagos a proveedores');
+            $hoja->getStyle('A1')->getFont()->setBold(true)->setSize(16)->getColor()->setARGB($azul);
+
+            $hoja->mergeCells('A2:J2');
+            $hoja->setCellValue('A2', 'Cliente: ' . $cliente);
+            $hoja->getStyle('A2')->getFont()->setBold(true)->setSize(12);
+
+            $hoja->mergeCells('A3:J3');
+            $hoja->setCellValue('A3', 'Sucursal: ' . ($ingreso->sucursal_origen ?: 'N/A')
+                . '   ·   Fecha: ' . ($ingreso->fecha ?: '')
+                . '   ·   Banco: ' . ($ingreso->banco_receptor ?: 'N/E'));
+
+            $hoja->mergeCells('A4:J4');
+            $hoja->setCellValueExplicit('A4', 'Ref: ' . ($ingreso->folio_sc ?: ($ingreso->referencia ?: 'N/A')), $tipoTexto);
+
+            // Encabezados de la tabla (fila 6)
+            $hoja->fromArray(['Sucursal', 'Cliente', 'Pedimento', 'PXCC', 'Proveedor', 'Factura P.', 'Monto', 'Moneda', 'Factura SC', 'Estatus'], null, 'A6');
+            $hoja->getStyle('A6:J6')->applyFromArray([
+                'font'      => ['bold' => true, 'color' => ['argb' => 'FFFFFFFF']],
+                'fill'      => $relleno($azul),
+                'alignment' => ['horizontal' => $centro, 'vertical' => $enMedio],
+                'borders'   => $bordesFinos,
+            ]);
+            $hoja->getRowDimension(6)->setRowHeight(22);
+            $hoja->freezePane('A7');
+
+            // Detalle: una fila por concepto, agrupadas por operación
+            $r = 7;
+            foreach ($bloques as $indiceBloque => $bloque) {
+                $inicio = $r;
+
+                foreach ($bloque['lineas'] as $linea) {
+                    $hoja->setCellValue("A{$r}", $sucursalCorta);
+                    $hoja->setCellValue("B{$r}", $cliente);
+                    $hoja->setCellValueExplicit("C{$r}", $bloque['pedimento'], $tipoTexto);
+                    $hoja->setCellValue("D{$r}", $linea['concepto']);
+                    $hoja->setCellValueExplicit("E{$r}", $linea['proveedor'], $tipoTexto);
+                    $hoja->setCellValueExplicit("F{$r}", $linea['factura'], $tipoTexto);
+                    $hoja->setCellValue("G{$r}", $linea['monto']);
+                    $hoja->setCellValue("H{$r}", $linea['moneda']);
+                    $hoja->setCellValueExplicit("I{$r}", $bloque['folio_sc'], $tipoTexto);
+                    $hoja->setCellValue("J{$r}", $this->etiquetaEstatusPago($linea['estatus']));
+
+                    $hoja->getStyle("A{$r}:J{$r}")->applyFromArray([
+                        'alignment' => ['horizontal' => $centro, 'vertical' => $enMedio],
+                        'borders'   => $bordesFinos,
+                    ]);
+                    $hoja->getStyle("B{$r}")->getAlignment()->setWrapText(true);
+                    $hoja->getStyle("G{$r}")->applyFromArray([
+                        'font'      => ['bold' => true],
+                        'alignment' => ['horizontal' => $derecha],
+                    ]);
+                    $hoja->getStyle("G{$r}")->getNumberFormat()->setFormatCode($formatoMonto);
+                    $hoja->getStyle("J{$r}")->getFont()->setBold(true);
+
+                    if ($linea['es_detalle']) {
+                        $hoja->getStyle("D{$r}:H{$r}")->applyFromArray(['fill' => $relleno('FFFFFBEB')]);
+                    }
+
+                    if ($linea['estatus'] === 'PAGADO') {
+                        $hoja->getStyle("J{$r}")->applyFromArray([
+                            'fill' => $relleno('FFDCFCE7'),
+                            'font' => ['bold' => true, 'color' => ['argb' => 'FF166534']],
+                        ]);
+                    } elseif ($linea['estatus'] === 'PAGADO POR ANT') {
+                        $hoja->getStyle("J{$r}")->applyFromArray(['fill' => $relleno('FFFDE047')]);
+                    }
+
+                    $r++;
+                }
+
+                $fin = $r - 1;
+
+                // Sucursal, cliente, pedimento y factura SC combinados por operación
+                if ($fin > $inicio) {
+                    foreach (['A', 'B', 'C', 'I'] as $columna) {
+                        $hoja->mergeCells("{$columna}{$inicio}:{$columna}{$fin}");
+                    }
+                }
+
+                // Línea gruesa entre operaciones
+                if ($indiceBloque > 0) {
+                    $hoja->getStyle("A{$inicio}:J{$inicio}")->applyFromArray(['borders' => $bordeSuperiorGrueso]);
+                }
+            }
+
+            // Subtotales por proveedor y totales por moneda
+            $subtotales = [];
+            $totales = [];
+            foreach ($bloques as $bloque) {
+                foreach ($bloque['lineas'] as $linea) {
+                    if ($linea['monto'] == 0) {
+                        continue;
+                    }
+                    $nombre = $linea['proveedor'] !== '' ? $linea['proveedor'] : 'Sin proveedor';
+                    $llave  = $nombre . '|' . $linea['moneda'];
+                    $pagado = !empty($linea['estatus']);
+
+                    if (!isset($subtotales[$llave])) {
+                        $subtotales[$llave] = ['proveedor' => $nombre, 'moneda' => $linea['moneda'], 'total' => 0, 'pendiente' => 0];
+                    }
+                    $subtotales[$llave]['total'] = round($subtotales[$llave]['total'] + $linea['monto'], 2);
+                    if (!$pagado) {
+                        $subtotales[$llave]['pendiente'] = round($subtotales[$llave]['pendiente'] + $linea['monto'], 2);
+                    }
+
+                    if (!isset($totales[$linea['moneda']])) {
+                        $totales[$linea['moneda']] = ['moneda' => $linea['moneda'], 'total' => 0, 'pendiente' => 0, 'pagado' => 0];
+                    }
+                    $totales[$linea['moneda']]['total'] = round($totales[$linea['moneda']]['total'] + $linea['monto'], 2);
+                    if ($pagado) {
+                        $totales[$linea['moneda']]['pagado'] = round($totales[$linea['moneda']]['pagado'] + $linea['monto'], 2);
+                    } else {
+                        $totales[$linea['moneda']]['pendiente'] = round($totales[$linea['moneda']]['pendiente'] + $linea['monto'], 2);
+                    }
+                }
+            }
+
+            // MXN primero, después USD
+            uasort($totales, function ($a, $b) {
+                return ($a['moneda'] === 'MXN' ? 0 : 1) <=> ($b['moneda'] === 'MXN' ? 0 : 1);
+            });
+
+            $r++; // fila en blanco
+
+            foreach ($subtotales as $sub) {
+                $hoja->mergeCells("A{$r}:F{$r}");
+                $hoja->mergeCells("I{$r}:J{$r}");
+                $hoja->setCellValueExplicit("A{$r}", $sub['proveedor'], $tipoTexto);
+                $hoja->setCellValue("G{$r}", $sub['total']);
+                $hoja->setCellValue("H{$r}", $sub['moneda']);
+                $hoja->setCellValue("I{$r}", $sub['pendiente'] > 0 ? 'Pendiente: $' . number_format($sub['pendiente'], 2) : 'Liquidado');
+
+                $hoja->getStyle("A{$r}:J{$r}")->applyFromArray([
+                    'fill'    => $relleno('FFEFF6FF'),
+                    'borders' => $bordesFinos,
+                ]);
+                $hoja->getStyle("A{$r}")->applyFromArray(['font' => ['bold' => true], 'alignment' => ['horizontal' => $derecha]]);
+                $hoja->getStyle("G{$r}")->getFont()->setBold(true);
+                $hoja->getStyle("G{$r}")->getNumberFormat()->setFormatCode($formatoMonto);
+                $hoja->getStyle("H{$r}")->getAlignment()->setHorizontal($centro);
+                $hoja->getStyle("I{$r}")->getFont()->setBold(true)->getColor()->setARGB($sub['pendiente'] > 0 ? 'FFC2410C' : 'FF15803D');
+                $r++;
+            }
+
+            foreach ($totales as $t) {
+                $hoja->mergeCells("A{$r}:F{$r}");
+                $hoja->mergeCells("I{$r}:J{$r}");
+                $hoja->setCellValue("A{$r}", "Total a pagar al proveedor ({$t['moneda']})");
+                $hoja->setCellValue("G{$r}", $t['total']);
+                $hoja->setCellValue("H{$r}", $t['moneda']);
+                $hoja->setCellValue("I{$r}", 'Pendiente: $' . number_format($t['pendiente'], 2) . '  ·  Pagado: $' . number_format($t['pagado'], 2));
+
+                $hoja->getStyle("A{$r}:J{$r}")->applyFromArray([
+                    'font'    => ['bold' => true],
+                    'fill'    => $relleno('FFF3F4F6'),
+                    'borders' => $bordesFinos,
+                ]);
+                $hoja->getStyle("A{$r}:J{$r}")->applyFromArray(['borders' => $bordeSuperiorGrueso]);
+                $hoja->getStyle("A{$r}")->getAlignment()->setHorizontal($derecha);
+                $hoja->getStyle("G{$r}")->getNumberFormat()->setFormatCode($formatoMonto);
+                $hoja->getStyle("H{$r}")->getAlignment()->setHorizontal($centro);
+                $r++;
+            }
+
+            // Nombre del archivo
+            $limpiar = function ($texto) {
+                $texto = \Illuminate\Support\Str::ascii((string) $texto);
+                $texto = preg_replace('/[^A-Za-z0-9]+/', '_', $texto);
+                return substr(trim($texto, '_'), 0, 40);
+            };
+            $nombreArchivo = implode('_', array_filter([
+                'Pagos_proveedores',
+                $limpiar($cliente),
+                $limpiar($ingreso->fecha),
+            ])) . '.xlsx';
+
+            $escritor = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($libro);
+
+            return response()->streamDownload(function () use ($escritor, $libro) {
+                $escritor->save('php://output');
+                $libro->disconnectWorksheets();
+            }, $nombreArchivo, [
+                'Content-Type'  => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'Cache-Control' => 'max-age=0, no-cache, no-store',
+            ]);
+        } catch (\Exception $e) {
+            Log::error('[exportarDesgloseExcel] ' . $e->getMessage(), ['ingreso_id' => $id, 'linea' => $e->getLine()]);
+            return response()->json(['error' => 'No se pudo generar el Excel: ' . $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * Líneas de "Pagos a proveedores" por operación, en el mismo orden que el modal de desglose.
+     * Las maniobras con detalle se separan en una línea por concepto. Se omiten las líneas sin monto ni proveedor.
+     */
+    private function bloquesPagosProveedor($filas, string $monedaBase): array
+    {
+        // [concepto, campo monto, campo proveedor, campo factura, campo estatus, campo monto USD]
+        $conceptos = [
+            ['Impuestos', 'impuestos', 'proveedor_impuestos', 'factura_impuestos', 'estatus_pago_impuestos', null],
+            ['ECI',       'eci',       'proveedor_eci',       'factura_eci',       'estatus_pago_eci',       null],
+            ['Maniobras', 'maniobras', 'proveedor_maniobras', 'factura_maniobras', 'estatus_pago_maniobras', null],
+            ['Flete',     'flete',     'proveedor_flete',     'factura_flete',     'estatus_pago_flete',     null],
+            ['Muestras',  'muestras',  'proveedor_muestras',  'factura_muestras',  'estatus_pago_muestras',  null],
+            ['LLC',       'llc',       'proveedor_llc',       'factura_llc',       'estatus_pago_llc',       'monto_llc_usd'],
+        ];
+
+        $bloques = [];
+
+        foreach ($filas as $fila) {
+            $lineas = [];
+
+            foreach ($conceptos as [$concepto, $campoMonto, $campoProveedor, $campoFactura, $campoEstatus, $campoUsd]) {
+
+                // Maniobras desglosadas: una línea por concepto (ferroviarias, fumigación…)
+                if ($campoMonto === 'maniobras' && !empty($fila->detalle_maniobras)) {
+                    foreach ($fila->detalle_maniobras as $det) {
+                        $linea = [
+                            'concepto'   => strtoupper((string) ($det['concepto'] ?? 'MANIOBRAS')),
+                            'proveedor'  => strtoupper(trim((string) ($det['proveedor'] ?? ''))),
+                            'factura'    => trim((string) ($det['factura'] ?? '')),
+                            'monto'      => round($this->aNumero($det['monto'] ?? 0), 2),
+                            'moneda'     => $monedaBase,
+                            'estatus'    => (string) ($det['estatus'] ?? ''),
+                            'es_detalle' => true,
+                        ];
+                        if ($linea['monto'] != 0 || $linea['proveedor'] !== '') {
+                            $lineas[] = $linea;
+                        }
+                    }
+                    continue;
+                }
+
+                $monto  = round($this->aNumero($fila->{$campoMonto} ?? 0), 2);
+                $moneda = $monedaBase;
+
+                // La LLC se paga en dólares
+                if ($campoUsd) {
+                    $montoUsd = round($this->aNumero($fila->{$campoUsd} ?? 0), 2);
+                    if ($montoUsd != 0) {
+                        $monto  = $montoUsd;
+                        $moneda = 'USD';
+                    }
+                }
+
+                $linea = [
+                    'concepto'   => strtoupper($concepto),
+                    'proveedor'  => strtoupper(trim((string) ($fila->{$campoProveedor} ?? ''))),
+                    'factura'    => trim((string) ($fila->{$campoFactura} ?? '')),
+                    'monto'      => $monto,
+                    'moneda'     => $moneda,
+                    'estatus'    => (string) ($fila->{$campoEstatus} ?? ''),
+                    'es_detalle' => false,
+                ];
+
+                if ($linea['monto'] != 0 || $linea['proveedor'] !== '') {
+                    $lineas[] = $linea;
+                }
+            }
+
+            if (empty($lineas)) {
+                continue;
+            }
+
+            // La referencia suele venir como "FOLIO SC - PEDIMENTO - CLIENTE"; se toma solo el folio
+            $referencia = trim((string) ($fila->referencia ?? ''));
+
+            $bloques[] = [
+                'pedimento' => (string) ($fila->pedimento ?: '—'),
+                'folio_sc'  => $referencia !== '' ? trim(explode(' - ', $referencia)[0]) : '—',
+                'lineas'    => $lineas,
+            ];
+        }
+
+        return $bloques;
+    }
+
+    /**
+     * Abreviatura de la sucursal para el reporte (NOGALES IMPO → NOG).
+     */
+    private function sucursalCortaDesglose($sucursal): string
+    {
+        $sucursal = strtoupper((string) $sucursal);
+        $abreviaturas = ['NOGALES' => 'NOG', 'LAREDO' => 'NLD', 'TIJUANA' => 'TIJ', 'MEXICALI' => 'MXL', 'MANZANILLO' => 'ZLO'];
+
+        foreach ($abreviaturas as $ciudad => $corta) {
+            if (str_contains($sucursal, $ciudad)) {
+                return $corta;
+            }
+        }
+
+        return $sucursal !== '' ? $sucursal : 'N/A';
+    }
+
+    /**
+     * Texto del estatus de pago, igual que en el modal.
+     */
+    private function etiquetaEstatusPago($estatus): string
+    {
+        $estatus = strtoupper(trim((string) $estatus));
+
+        if ($estatus === 'PAGADO') {
+            return 'Pagado';
+        }
+        if ($estatus === 'PAGADO POR ANT') {
+            return 'Pagado por ANT';
+        }
+        return 'Pendiente';
+    }
+
+    /**
      * Crea, actualiza o elimina el saldo a favor / en contra del ingreso (misma lógica que store() y update()).
      */
     private function sincronizarSaldoFavor($ingreso, bool $tieneOperaciones)

@@ -265,6 +265,16 @@
             </div>
 
             <template v-else>
+              <div class="flex justify-end mb-4">
+                <button type="button" @click="descargarExcel" :disabled="exportando"
+                  class="px-5 py-2.5 rounded-lg font-bold text-white bg-green-700 hover:bg-green-800 transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                      d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                  </svg>
+                  {{ exportando ? 'Generando...' : 'Descargar Excel' }}
+                </button>
+              </div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5">
                 <div class="px-5 py-4 bg-gray-50 border border-gray-200 rounded-lg">
                   <p class="text-base font-bold text-gray-500 mb-1">Total a proveedores</p>
@@ -535,7 +545,9 @@ export default {
       estatusPago: ESTATUS_PAGO,
       vista: 'montos',
       moneda: 'MXN',
-      overflowOriginal: ''
+      overflowOriginal: '',
+      guardando: false,
+      exportando: false
     };
   },
   computed: {
@@ -811,6 +823,65 @@ export default {
         });
       });
       return lineas;
+    },
+
+    async descargarExcel() {
+      if (this.exportando) {
+        return;
+      }
+
+      // El Excel se arma con lo guardado en la base de datos
+      if (!this.bloqueado && this.hayCambios) {
+        const result = await Swal.fire({
+          title: 'Hay cambios sin guardar',
+          text: 'El Excel se genera con lo que está guardado. Guarda primero si quieres incluir los cambios.',
+          icon: 'question',
+          showCancelButton: true,
+          confirmButtonColor: '#15803D',
+          cancelButtonColor: '#9CA3AF',
+          confirmButtonText: 'Descargar de todos modos',
+          cancelButtonText: 'Cancelar'
+        });
+        if (!result.isConfirmed) {
+          return;
+        }
+      }
+
+      this.exportando = true;
+      try {
+        const response = await axios.get(`/ingresos-conciliados/${this.ingresoId}/desglose/excel`, {
+          responseType: 'blob'
+        });
+
+        const disposicion = response.headers['content-disposition'] || '';
+        const coincide = disposicion.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+        const nombre = coincide ? decodeURIComponent(coincide[1]) : `Pagos_proveedores_${this.ingresoId}.xlsx`;
+
+        const url = URL.createObjectURL(response.data);
+        const enlace = document.createElement('a');
+        enlace.href = url;
+        enlace.download = nombre;
+        document.body.appendChild(enlace);
+        enlace.click();
+        enlace.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) {
+        console.error('Error descargando el Excel', error);
+        let mensaje = 'No se pudo generar el Excel.';
+
+        // Con responseType 'blob' el error del servidor también llega como Blob
+        if (error.response && error.response.data instanceof Blob) {
+          try {
+            const json = JSON.parse(await error.response.data.text());
+            mensaje = json.error || mensaje;
+          } catch (e) {
+            // respuesta no JSON
+          }
+        }
+        Swal.fire('No se pudo descargar', mensaje, 'error');
+      } finally {
+        this.exportando = false;
+      }
     },
 
     monedaLinea(linea) {
