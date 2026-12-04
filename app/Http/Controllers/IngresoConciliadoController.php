@@ -4382,12 +4382,29 @@ class IngresoConciliadoController extends Controller
         $ansi = $request->boolean('ansi', true);
         $contenido = $generador->construirTexto($lineas, $ansi);
 
-        $codigo = $resumen['perfil']['cte_codigo'] ?? 'REP';
-        $nombreArchivo = 'REP_' . preg_replace('/[^A-Za-z0-9_\-]/', '', $codigo)
-                       . '_' . $ingreso->id . '_' . date('Ymd_His') . '.txt';
+        // Nombre: REP_[serie de la sucursal][folio de la factura] → REP_NOG71081.txt
+        $documentos = collect($resumen['documentos'] ?? []);
 
-        // Se guarda junto a los PDF y XML de los complementos
-        $rutaTxt = 'complementos_pago/txt/' . $nombreArchivo;
+        // Serie: la de la factura (TIJ13844 → TIJ); si no viene, la abreviatura de la sucursal
+        $serie = strtoupper(preg_replace('/[^A-Za-z]/', '', (string) ($documentos->first()['serie'] ?? '')));
+        if ($serie === '') {
+            $serie = $this->sucursalCortaDesglose($ingreso->sucursal_origen);
+        }
+
+        // Folio(s) de las facturas que salda el REP; si son varias: REP_NOG71081-71082
+        $folios = $documentos->pluck('folio')
+            ->map(function ($folio) {
+                return preg_replace('/[^0-9]/', '', (string) $folio);
+            })
+            ->filter()
+            ->unique()
+            ->values();
+
+        $nombreArchivo = 'REP_' . $serie . ($folios->isNotEmpty() ? $folios->implode('-') : $ingreso->id) . '.txt';
+
+        // Carpeta por ingreso: el REP de cada parcialidad de la misma factura lleva el mismo nombre,
+        // así no se sobrescriben entre sí. Si se vuelve a generar el del mismo ingreso, se reemplaza.
+        $rutaTxt = 'complementos_pago/txt/' . $ingreso->id . '/' . $nombreArchivo;
 
         /** @var \Illuminate\Filesystem\FilesystemAdapter $discoPersonalizado */
         $discoPersonalizado = Storage::disk('storageOldProyect');
@@ -4395,15 +4412,20 @@ class IngresoConciliadoController extends Controller
 
         // Registrar el TXT ligado al ingreso:
         // si el ingreso ya tiene complemento, se le agrega el TXT; si no, se crea el registro solo con el ingreso y el TXT
-        $complemento = ComplementoPago::where('ingreso_conciliado_id', $ingreso->id)->latest()->first();
+        $complemento = ComplementoPago::where('ingreso_conciliado_id', $ingreso->id)
+            ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc')
+            ->first();
 
         if ($complemento) {
-            $complemento->ruta_txt = $rutaTxt;
+            $complemento->ruta_txt   = $rutaTxt;
+            $complemento->nombre_txt = $nombreArchivo;
             $complemento->save();
         } else {
-            ComplementoPago::create([
+            $complemento = ComplementoPago::create([
                 'ingreso_conciliado_id' => $ingreso->id,
                 'ruta_txt'              => $rutaTxt,
+                'nombre_txt'            => $nombreArchivo,
             ]);
         }
 

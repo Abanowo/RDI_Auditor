@@ -40,7 +40,7 @@ class GeneradorTxtRep
     const TIPO_DOCUMENTO_PAGO = '9';
 
     /** [encDOCUMENTO] Código del concepto del REP en CONTPAQi (mismo formato que SaldarDOCUMENTO del endpoint) */
-    const CONCEPTO_PAGO = '100014.0';
+    const CONCEPTO_PAGO = '100014.02026';
 
     /** [encSERIE] Serie del REP (en el XML de ejemplo: Serie="CP") */
     const SERIE_PAGO = 'CP';

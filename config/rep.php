@@ -22,7 +22,7 @@ return [
     | Concepto y serie del REP en CONTPAQi ([encDOCUMENTO] y [encSERIE]).
     | Mismo formato que SaldarDOCUMENTO del endpoint (con ".0").
     */
-    'concepto_pago' => env('REP_CONCEPTO_PAGO', '100014.0'),
+    'concepto_pago' => env('REP_CONCEPTO_PAGO', '100014.02026'),
     'serie_pago'    => env('REP_SERIE_PAGO', 'CP'),
 
     /*
