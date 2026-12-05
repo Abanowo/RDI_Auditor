@@ -4400,11 +4400,11 @@ class IngresoConciliadoController extends Controller
             ->unique()
             ->values();
 
-        $nombreArchivo = 'REP_' . $serie . ($folios->isNotEmpty() ? $folios->implode('-') : $ingreso->id) . '.txt';
+        $nombreArchivo = 'REP_' . $serie . ($folios->isNotEmpty() ? $folios->implode('-') : 'SINFOLIO') . '_' . $ingreso->id . '.txt';
 
         // Carpeta por ingreso: el REP de cada parcialidad de la misma factura lleva el mismo nombre,
         // así no se sobrescriben entre sí. Si se vuelve a generar el del mismo ingreso, se reemplaza.
-        $rutaTxt = 'complementos_pago/txt/' . $ingreso->id . '/' . $nombreArchivo;
+        $rutaTxt = 'complementos_pago/txt/' . $nombreArchivo;
 
         /** @var \Illuminate\Filesystem\FilesystemAdapter $discoPersonalizado */
         $discoPersonalizado = Storage::disk('storageOldProyect');
