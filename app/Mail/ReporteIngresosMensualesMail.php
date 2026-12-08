@@ -22,6 +22,7 @@ class ReporteIngresosMensualesMail extends Mailable
     public function build()
     {
         return $this->subject("Reporte Mensual de Ingresos Conciliados - " . ucfirst($this->mesNombre))
+                    ->from('info@intactics.com', 'Intactics')
                     ->view('reporte_ingresos_mensuales')
                     ->attach($this->rutaArchivo, [
                         'as' => 'Reporte_Ingresos_'. ucfirst($this->mesNombre) .'.xlsx',
