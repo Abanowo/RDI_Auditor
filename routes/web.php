@@ -55,6 +55,7 @@ Route::get('/ingresos-conciliados/{id}/txt-rep', [IngresoConciliadoController::c
 Route::post('/ingresos-conciliados/generar-complemento', [IngresoConciliadoController::class, 'generarComplemento']);
 Route::post('/ingresos-conciliados/timbrar-complemento', [IngresoConciliadoController::class, 'timbrarComplemento']);
 Route::get('/ingresos-conciliados/{id}/complemento/pdf', [IngresoConciliadoController::class, 'verComplementoPdf']);
+Route::get('/ingresos-conciliados/{id}/complemento/xml', [IngresoConciliadoController::class, 'descargarComplementoXml']);
 Route::post('/ingresos-conciliados/{id}/complemento/enviar-correo', [IngresoConciliadoController::class, 'enviarCorreoComplemento']);
 
 Route::get('/ingresos-conciliados/{id}/desglose', [IngresoConciliadoController::class, 'verDesglose']);
@@ -64,6 +65,7 @@ Route::get('/ingresos-conciliados/tipo-cambio', [IngresoConciliadoController::cl
 Route::get('/ingresos-conciliados/opciones', [IngresoConciliadoController::class, 'opciones']);
 Route::get('/ingresos-conciliados/listar-pedimentos', [IngresoConciliadoController::class, 'listarPedimentosSheet']); // ¡Agregada!
 Route::post('/ingresos-conciliados/buscar-sheet', [IngresoConciliadoController::class, 'buscarEnSheet']); // ¡Movida hacia arriba!
+Route::get('/ingresos-conciliados/{id}/desglose/excel', [IngresoConciliadoController::class, 'exportarDesgloseExcel']);
 
 Route::get('/ingresos-conciliados', [IngresoConciliadoController::class, 'index']);
 Route::post('/ingresos-conciliados', [IngresoConciliadoController::class, 'store']);

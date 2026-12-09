@@ -46,7 +46,7 @@
 
         <div class="col-span-1">
           <label class="block text-base font-bold text-gray-500 uppercase mb-2">BANCO RECEPTOR</label>
-          <multiselect v-model="form.banco_receptor" :options="opcionesBanco" placeholder="Seleccione..."
+          <multiselect v-model="form.banco_receptor" :options="opcionesBancoFiltradas" placeholder="Seleccione..."
             :show-labels="false" class="text-xl"></multiselect>
         </div>
 
@@ -111,35 +111,150 @@
         <div class="col-span-2 mt-4 border rounded-xl p-6 bg-gray-100" style="border-color: #2A3A4D;">
           <h4 class="text-lg font-extrabold uppercase tracking-wide mb-6" style="color: #2A3A4D;">DESGLOSE:</h4>
 
-          <div class="grid grid-cols-3 gap-6" v-if="esTransportactics">
-            <div><label class="block text-base text-gray-500 mb-2">Flete (XML):</label><input v-model="form.flete" type="number" step="0.01" placeholder="0.00" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">Pago Proveedor:</label><input v-model="form.pago_proveedor" type="number" step="0.01" placeholder="0.00" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-emerald-600 mb-2 font-bold">Ganancia:</label><input :value="(parseFloat(form.flete || 0) - parseFloat(form.pago_proveedor || 0)).toFixed(2)" readonly type="number" class="w-full border border-emerald-200 rounded-lg px-4 py-3 text-xl bg-emerald-100 text-emerald-700 font-bold focus:outline-none cursor-not-allowed"></div>
-          </div>
+                  <div class="grid grid-cols-3 gap-6" v-if="esTransportactics">
+                        <div><label class="block text-base text-gray-500 mb-2">Flete (XML):</label><input
+                                v-model="form.flete" type="number" step="0.01" placeholder="0.00"
+                                :readonly="tieneFacturasHonorarios" :title="tituloCampoFactura"
+                                :class="tieneFacturasHonorarios ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">Pago Proveedor:</label><input
+                                v-model="form.pago_proveedor" type="number" step="0.01" placeholder="0.00"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-emerald-600 mb-2 font-bold">Ganancia:</label><input
+                                :value="(parseFloat(form.flete || 0) - parseFloat(form.pago_proveedor || 0)).toFixed(2)"
+                                readonly type="number"
+                                class="w-full border border-emerald-200 rounded-lg px-4 py-3 text-xl bg-emerald-100 text-emerald-700 font-bold focus:outline-none cursor-not-allowed">
+                        </div>
+                        <div>
+                            <label class="block text-base text-yellow-700 font-bold mb-2">Saldo a favor:</label>
+                            <input v-model.number="form.saldo_favor" @input="alCambiarSaldoFavor" type="number"
+                                step="0.01" min="0" placeholder="0.00" :disabled="sumaTotal <= 0"
+                                :title="sumaTotal <= 0 ? 'Primero carga el desglose del ingreso' : 'Lo que el cliente depositó de más'"
+                                class="w-full border border-yellow-300 bg-yellow-50 rounded-lg px-4 py-3 text-xl font-bold text-yellow-800 focus:outline-none focus:border-yellow-500 disabled:bg-gray-100 disabled:cursor-not-allowed">
+                        </div>
+                    </div>
 
-          <div class="grid grid-cols-2 gap-6" v-else-if="esIntshipperts">
-            <div><label class="block text-base text-gray-500 mb-2">Anticipo:</label><input v-model="form.anticipo" type="number" step="0.01" placeholder="0.00" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">ALMAN / Flete:</label><input v-model="form.flete" type="number" step="0.01" placeholder="0.00" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-          </div>
+                    <div class="grid grid-cols-2 gap-6" v-else-if="esIntshipperts">
+                        <div><label class="block text-base text-gray-700 mb-2">Factura Intshipperts (XML):</label><input
+                                v-model="form.flete" type="number" step="0.01" placeholder="0.00"
+                                :readonly="tieneFacturasHonorarios" :title="tituloCampoFactura"
+                                :class="tieneFacturasHonorarios ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-700 mb-2">ALMAN:</label><input
+                                v-model="form.anticipo" type="number" step="0.01" placeholder="0.00"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div>
+                            <label class="block text-base text-yellow-700 font-bold mb-2">Saldo a favor:</label>
+                            <input v-model.number="form.saldo_favor" @input="alCambiarSaldoFavor" type="number"
+                                step="0.01" min="0" placeholder="0.00" :disabled="sumaTotal <= 0"
+                                :title="sumaTotal <= 0 ? 'Primero carga el desglose del ingreso' : 'Lo que el cliente depositó de más'"
+                                class="w-full border border-yellow-300 bg-yellow-50 rounded-lg px-4 py-3 text-xl font-bold text-yellow-800 focus:outline-none focus:border-yellow-500 disabled:bg-gray-100 disabled:cursor-not-allowed">
+                        </div>
+                    </div>
 
-          <div class="grid grid-cols-4 gap-6" v-else-if="esManzanillo">
-            <div><label class="block text-base text-gray-500 mb-2">Anticipo:</label><input v-model="form.anticipo" type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota" :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">Garantías:</label><input v-model="form.garantias" type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota" :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">Desglose Naviera:</label><input v-model="form.desglose_naviera" type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota" :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">Impuestos:</label><input v-model="form.impuestos" type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota" :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">ALMAN / Flete:</label><input v-model="form.flete" type="number" step="0.01" placeholder="0.00" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">Honorarios:</label><input v-model="form.honorarios" type="number" step="0.01" placeholder="0.00" :readonly="tieneFacturasHonorarios" :title="tieneFacturasHonorarios ? 'Suma de los abonos a las facturas de honorarios' : ''" :class="tieneFacturasHonorarios ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-          </div>
+                    <div class="grid grid-cols-4 gap-6" v-else-if="esManzanillo">
+                        <div><label class="block text-base text-gray-500 mb-2">Anticipo:</label><input
+                                v-model="form.anticipo" type="number" step="0.01" placeholder="0.00"
+                                :readonly="tieneNotasCargo" :title="tituloConceptoNota"
+                                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">Garantías:</label><input
+                                v-model="form.garantias" type="number" step="0.01" placeholder="0.00"
+                                :readonly="tieneNotasCargo" :title="tituloConceptoNota"
+                                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">Desglose Naviera:</label><input
+                                v-model="form.desglose_naviera" type="number" step="0.01" placeholder="0.00"
+                                :readonly="tieneNotasCargo" :title="tituloConceptoNota"
+                                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">Impuestos:</label><input
+                                v-model="form.impuestos" type="number" step="0.01" placeholder="0.00"
+                                :readonly="tieneNotasCargo" :title="tituloConceptoNota"
+                                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">ALMAN / Flete:</label><input
+                                v-model="form.flete" type="number" step="0.01" placeholder="0.00"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">Honorarios:</label><input
+                                v-model="form.honorarios" type="number" step="0.01" placeholder="0.00"
+                                :readonly="tieneFacturasHonorarios"
+                                :title="tieneFacturasHonorarios ? 'Suma de los abonos a las facturas de honorarios' : ''"
+                                :class="tieneFacturasHonorarios ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div>
+                            <label class="block text-base text-yellow-700 font-bold mb-2">Saldo a favor:</label>
+                            <input v-model.number="form.saldo_favor" @input="alCambiarSaldoFavor" type="number"
+                                step="0.01" min="0" placeholder="0.00" :disabled="sumaTotal <= 0"
+                                :title="sumaTotal <= 0 ? 'Primero carga el desglose del ingreso' : 'Lo que el cliente depositó de más'"
+                                class="w-full border border-yellow-300 bg-yellow-50 rounded-lg px-4 py-3 text-xl font-bold text-yellow-800 focus:outline-none focus:border-yellow-500 disabled:bg-gray-100 disabled:cursor-not-allowed">
+                        </div>
+                    </div>
 
-          <div class="grid grid-cols-4 gap-6" v-else>
-            <div><label class="block text-base text-gray-500 mb-2">Honorarios:</label><input v-model="form.honorarios" type="number" step="0.01" placeholder="0.00" :readonly="tieneFacturasHonorarios" :title="tieneFacturasHonorarios ? 'Suma de los abonos a las facturas de honorarios' : ''" :class="tieneFacturasHonorarios ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">Impuestos:</label><input v-model="form.impuestos" type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota" :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">ECI:</label><input v-model="form.eci" type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota" :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">Maniobras:</label><input v-model="form.maniobras" type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota" :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">Flete:</label><input v-model="form.flete" type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota" :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">Muestras:</label><input v-model="form.muestras" type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota" :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-            <div><label class="block text-base text-gray-500 mb-2">LLC:</label><input v-model="form.llc" type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota" :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800"></div>
-          </div>
+                    <div class="grid grid-cols-4 gap-6" v-else>
+                        <div><label class="block text-base text-gray-500 mb-2">Honorarios:</label><input
+                                v-model="form.honorarios" type="number" step="0.01" placeholder="0.00"
+                                :readonly="tieneFacturasHonorarios"
+                                :title="tieneFacturasHonorarios ? 'Suma de los abonos a las facturas de honorarios' : ''"
+                                :class="tieneFacturasHonorarios ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">Impuestos:</label><input
+                                v-model="form.impuestos" type="number" step="0.01" placeholder="0.00"
+                                :readonly="tieneNotasCargo" :title="tituloConceptoNota"
+                                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">ECI:</label><input v-model="form.eci"
+                                type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo"
+                                :title="tituloConceptoNota"
+                                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">Maniobras:</label><input
+                                v-model="form.maniobras" type="number" step="0.01" placeholder="0.00"
+                                :readonly="tieneNotasCargo" :title="tituloConceptoNota"
+                                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">Flete:</label><input v-model="form.flete"
+                                type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo"
+                                :title="tituloConceptoNota"
+                                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">Muestras:</label><input
+                                v-model="form.muestras" type="number" step="0.01" placeholder="0.00"
+                                :readonly="tieneNotasCargo" :title="tituloConceptoNota"
+                                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div><label class="block text-base text-gray-500 mb-2">LLC:</label><input v-model="form.llc"
+                                type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo"
+                                :title="tituloConceptoNota"
+                                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
+                                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+                        </div>
+                        <div>
+                            <label class="block text-base text-yellow-700 font-bold mb-2">Saldo a favor:</label>
+                            <input v-model.number="form.saldo_favor" @input="alCambiarSaldoFavor" type="number"
+                                step="0.01" min="0" placeholder="0.00" :disabled="sumaTotal <= 0"
+                                :title="sumaTotal <= 0 ? 'Primero carga el desglose del ingreso' : 'Lo que el cliente depositó de más'"
+                                class="w-full border border-yellow-300 bg-yellow-50 rounded-lg px-4 py-3 text-xl font-bold text-yellow-800 focus:outline-none focus:border-yellow-500 disabled:bg-gray-100 disabled:cursor-not-allowed">
+                        </div>
+                    </div>
+
+      
 
           <!-- DOCUMENTOS CON PAGOS PARCIALES: NOTAS DE CARGO Y FACTURAS DE HONORARIOS -->
           <div v-if="tieneNotasCargo || tieneFacturasHonorarios"
@@ -227,7 +342,7 @@ import Multiselect from 'vue-multiselect';
 import 'vue-multiselect/dist/vue-multiselect.min.css';
 import VueCtkDateTimePicker from 'vue-ctk-date-time-picker';
 import 'vue-ctk-date-time-picker/dist/vue-ctk-date-time-picker.css';
-
+import { filtrarBancos } from '../../utils/bancosPorSucursal';
 export default {
     name: 'ModalEditarIngreso',
     components: { Multiselect, VueCtkDateTimePicker },
@@ -284,6 +399,8 @@ export default {
                 facturas_honorarios: null,
                 notas_cargo: null,
                 conceptos_gpc_base: null,
+                saldo_favor: 0,
+                saldo_favor_nota: ''
             },
             opcionesReferenciasPredefinidas: [
                 'Depósito de garantías',
@@ -334,13 +451,32 @@ export default {
             const sucursalUpper = String(this.sucursalSeleccionada).toUpperCase();
             return sucursalUpper.includes('MANZANILLO') && !this.esIntshipperts;
         },
+        opcionesBancoFiltradas() {
+            return filtrarBancos(this.opcionesBanco, this.sucursalSeleccionada, this.esTransportactics, this.esIntshipperts);
+        },
 
         // ==========================================
         // PAGOS PARCIALES
         // ==========================================
+        // Transportactics e Intshipperts también llevan pagos parciales (su factura viene en flete)
         tieneFacturasHonorarios() {
-            return !this.esTransportactics && !this.esIntshipperts
-                && Array.isArray(this.form.facturas_honorarios) && this.form.facturas_honorarios.length > 0;
+            return Array.isArray(this.form.facturas_honorarios) && this.form.facturas_honorarios.length > 0;
+        },
+        // Campo del formulario que se llena con la suma de los abonos a las facturas
+        campoFactura() {
+            return (this.esTransportactics || this.esIntshipperts) ? 'flete' : 'honorarios';
+        },
+        tituloCampoFactura() {
+            return this.tieneFacturasHonorarios ? 'Suma de los abonos a las facturas' : '';
+        },
+        tituloSeccionFacturas() {
+            if (this.esTransportactics) {
+                return 'Factura de flete Transportactics (CFDI)';
+            }
+            if (this.esIntshipperts) {
+                return 'Factura Intshipperts (CFDI)';
+            }
+            return 'Factura de honorarios (CFDI)';
         },
         tieneNotasCargo() {
             return !this.esTransportactics && !this.esIntshipperts
@@ -367,15 +503,21 @@ export default {
                     llave: 'nc',
                     titulo: 'Nota de cargo (GPC)',
                     documentos: this.form.notas_cargo,
-                    alCambiar: (limitar) => this.recalcularGpcDesdeNotas(limitar)
+                    alCambiar: (limitar) => {
+                        this.recalcularGpcDesdeNotas(limitar);
+                        this.sincronizarDepositoConAbonos();
+                    }
                 });
             }
             if (this.tieneFacturasHonorarios) {
                 secciones.push({
                     llave: 'fh',
-                    titulo: 'Factura de honorarios (CFDI)',
+                    titulo: this.tituloSeccionFacturas,
                     documentos: this.form.facturas_honorarios,
-                    alCambiar: (limitar) => this.recalcularHonorariosDesdeFacturas(limitar)
+                    alCambiar: (limitar) => {
+                        this.recalcularHonorariosDesdeFacturas(limitar);
+                        this.sincronizarDepositoConAbonos();
+                    }
                 });
             }
             return secciones;
@@ -527,6 +669,11 @@ export default {
                 this.cargarListaPedimentos();
             }
         },
+        opcionesBancoFiltradas(nuevas) {
+            if (this.form.banco_receptor && !nuevas.includes(this.form.banco_receptor)) {
+                this.form.banco_receptor = null;
+            }
+        },
         // 🎯 Mantiene los honorarios actualizados en tiempo real si el usuario teclea en las casillas
         'form.flete': function(newVal) {
             if (this.esTransportactics) {
@@ -652,6 +799,9 @@ export default {
 
         // Facturas de honorarios y notas de cargo que abona este ingreso (pagos parciales)
         this.cargarFacturasHonorarios();
+
+        // Saldo a favor ya registrado: lo que el depósito excede al desglose
+        this.$nextTick(() => this.recalcularSaldoFavorDesdeDeposito());
     },
     methods: {
         agregarClienteManual(nuevoNombre) {
@@ -713,7 +863,8 @@ export default {
             });
         },
 
-        // Honorarios del ingreso = suma de los abonos a las facturas
+        // Honorarios del ingreso (flete en Transportactics / Intshipperts) = suma de los abonos a las facturas.
+        // En esos dos, los watchers de flete recalculan honorarios.
         recalcularHonorariosDesdeFacturas(limitar = false) {
             const lista = Array.isArray(this.form.facturas_honorarios) ? this.form.facturas_honorarios : [];
             if (lista.length === 0) {
@@ -722,7 +873,7 @@ export default {
             if (limitar) {
                 this.limitarAbonos(lista);
             }
-            this.$set(this.form, 'honorarios', this.redondear2(lista.reduce((acc, f) => acc + (Number(f.abono) || 0), 0)));
+            this.$set(this.form, this.campoFactura, this.redondear2(lista.reduce((acc, f) => acc + (Number(f.abono) || 0), 0)));
         },
 
         // Conceptos de la nota tal como vienen de una búsqueda nueva (montos completos)
@@ -796,6 +947,38 @@ export default {
                 this.$set(this.form, mayor, this.redondear2((Number(this.form[mayor]) || 0) + diferencia));
             }
         },
+        // Depósito = desglose (GPC + honorarios) + saldo a favor
+        sincronizarDepositoConAbonos() {
+            const nuevoDeposito = this.redondear2(this.sumaTotal + (Number(this.form.saldo_favor) || 0));
+            if (Number(this.form.monto_deposito) !== nuevoDeposito) {
+                this.$set(this.form, 'monto_deposito', nuevoDeposito);
+            }
+        },
+
+        // El usuario escribe en Monto depósito: se reparte en los documentos y el sobrante es saldo a favor
+        alCambiarDeposito() {
+            if (this.tieneNotasCargo || this.tieneFacturasHonorarios) {
+                this.repartirDepositoEnFacturas();
+            }
+            this.recalcularSaldoFavorDesdeDeposito();
+        },
+
+        recalcularSaldoFavorDesdeDeposito() {
+            if (this.sumaTotal <= 0) {
+                this.$set(this.form, 'saldo_favor', 0);
+                return;
+            }
+            const sobrante = this.redondear2((Number(this.form.monto_deposito) || 0) - this.sumaTotal);
+            this.$set(this.form, 'saldo_favor', sobrante > 0 ? sobrante : 0);
+        },
+
+        // El usuario escribe en Saldo a favor: se suma al depósito
+        alCambiarSaldoFavor() {
+            if ((Number(this.form.saldo_favor) || 0) < 0) {
+                this.$set(this.form, 'saldo_favor', 0);
+            }
+            this.sincronizarDepositoConAbonos();
+        },
 
         // Reparte el depósito: primero la nota de cargo, después los honorarios
         repartirDepositoEnFacturas() {
@@ -813,7 +996,9 @@ export default {
                 const gpcNotas = this.conceptosNotaCargo.reduce((acc, k) => acc + (Number(this.form[k]) || 0), 0);
                 disponible = Math.max(0, this.redondear2(disponible - (this.totalGPC - gpcNotas)));
             } else {
-                disponible = Math.max(0, this.redondear2(disponible - this.totalGPC));
+                // Todo lo que no es la factura (GPC; en Intshipperts también el anticipo/ALMAN)
+                const otros = this.sumaTotal - (Number(this.form[this.campoFactura]) || 0);
+                disponible = Math.max(0, this.redondear2(disponible - otros));
             }
 
             if (this.tieneFacturasHonorarios) {
@@ -862,7 +1047,7 @@ export default {
                 });
             };
             agregar(datos.notas_cargo, 'Nota de cargo');
-            agregar(datos.facturas_honorarios, 'Factura de honorarios');
+            agregar(datos.facturas_honorarios, (this.esTransportactics || this.esIntshipperts) ? 'Factura' : 'Factura de honorarios');
             return lineas;
         },
 
@@ -1004,7 +1189,8 @@ export default {
 
                 const datos = response.data;
 
-                this.$set(this.form, 'metodo_pago', datos.metodo_pago || 'PUE');
+                const metodoXml = String(datos.metodo_pago || '').toUpperCase().trim();
+                this.$set(this.form, 'metodo_pago', ['PPD', 'PUE'].includes(metodoXml) ? metodoXml : null);
 
                 if (this.esTransportactics) {
                     const serverFlete = Number(datos.flete || datos.honorarios || 0);
@@ -1279,17 +1465,18 @@ export default {
                     const folioOperacion = folioFacturaGuardado || op.folio;
                     const claveFolio = this.claveFolio(folioOperacion);
 
-                    // Factura de honorarios: su CFDI es lo abonado (una sola vez por folio)
+                    // Factura (honorarios; flete en Transportactics / Intshipperts): su CFDI es lo abonado (una sola vez por folio)
                     let facturaOp = this.documentoDeFolio(this.form.facturas_honorarios, folioOperacion);
                     let abonoFactura = null;
 
-                    if (facturaOp && !this.esTransportactics && !this.esIntshipperts) {
+                    if (facturaOp) {
                         abonoFactura = foliosConAbono.has(claveFolio) ? 0 : (Number(facturaOp.abono) || 0);
                         foliosConAbono.add(claveFolio);
                         montoCfdi = abonoFactura;
-                    } else {
-                        facturaOp = null;
                     }
+
+                    // En Transportactics / Intshipperts el flete de la operación es lo que se abona a su factura
+                    const esFacturaFlete = facturaOp && (this.esTransportactics || this.esIntshipperts);
 
                     // Nota de cargo: los conceptos y el GPC de la operación se prorratean según lo abonado
                     let notaOp = this.documentoDeFolio(this.form.notas_cargo, folioOperacion);
@@ -1337,7 +1524,7 @@ export default {
                         impuestos: conceptoOp('impuestos') ?? (totalOps === 1 ? Number(this.form.impuestos || 0) : 0),
                         eci: conceptoOp('eci') ?? (totalOps === 1 ? Number(this.form.eci || 0) : 0),
                         maniobras: conceptoOp('maniobras') ?? (totalOps === 1 ? Number(this.form.maniobras || 0) : 0),
-                        flete: conceptoOp('flete') ?? (totalOps === 1 ? Number(this.form.flete || 0) : 0),
+                        flete: esFacturaFlete ? abonoFactura : (conceptoOp('flete') ?? (totalOps === 1 ? Number(this.form.flete || 0) : 0)),
                         muestras: conceptoOp('muestras') ?? (totalOps === 1 ? Number(this.form.muestras || 0) : 0),
                         llc: conceptoOp('llc') ?? (totalOps === 1 ? Number(this.form.llc || 0) : 0),
                         llc_usd: op.llc_usd ?? (totalOps === 1 ? Number(this.form.llc_usd || 0) : 0),

@@ -18,11 +18,43 @@ return [
     */
     'url_datos_empresa' => env('REP_URL_DATOS_EMPRESA', 'https://sistema.intactics.com/v3/empresas/%d/rep-compaq-momentaneo'),
 
-    /*
-    | Concepto y serie del REP en CONTPAQi ([encDOCUMENTO] y [encSERIE]).
-    | Mismo formato que SaldarDOCUMENTO del endpoint (con ".0").
+     /*
+    | Concepto del REP en CONTPAQi ([encDOCUMENTO]) por sucursal de InTactics:
+    | "Pago del Cliente SOL 4.0 <sucursal>". La llave es la abreviatura de la sucursal.
+    | Transportactics e Intshipperts usan el de su bloque en 'empresas'.
     */
-    'concepto_pago' => env('REP_CONCEPTO_PAGO', '100014.02026'),
+    'conceptos_pago' => [
+        'NOG' => env('REP_CONCEPTO_PAGO_NOG', '100014.02026'), // Nogales
+        'TIJ' => env('REP_CONCEPTO_PAGO_TIJ', '100014.12026'), // Tijuana
+        'NL'  => env('REP_CONCEPTO_PAGO_NL',  '100014.22026'), // Nuevo Laredo
+        'ZLO' => env('REP_CONCEPTO_PAGO_ZLO', '100014.32026'), // Manzanillo
+        'MXL' => env('REP_CONCEPTO_PAGO_MXL', '100014.42026'), // Mexicali
+        'VER' => env('REP_CONCEPTO_PAGO_VER', '100014.52026'), // Veracruz
+        'ALT' => env('REP_CONCEPTO_PAGO_ALT', '100014.62026'), // Altamira
+        'ENS' => env('REP_CONCEPTO_PAGO_ENS', '100014.72026'), // Ensenada
+    ],
+
+    /*
+    | Cómo se reconoce la sucursal del ingreso (sucursal_origen) o la serie de la factura.
+    */
+    'sucursales_rep' => [
+        'NOGALES'    => 'NOG',
+        'TIJUANA'    => 'TIJ',
+        'LAREDO'     => 'NL',
+        'MANZANILLO' => 'ZLO',
+        'MEXICALI'   => 'MXL',
+        'VERACRUZ'   => 'VER',
+        'ALTAMIRA'   => 'ALT',
+        'ENSENADA'   => 'ENS',
+        // Series de factura que equivalen a una sucursal
+        'NLD'        => 'NL',
+        'LRD'        => 'NL',
+    ],
+
+    /*
+    | Respaldo si la sucursal no se reconoce. Vacío = no se genera el REP (marca error).
+    */
+    'concepto_pago' => env('REP_CONCEPTO_PAGO', ''),
     'serie_pago'    => env('REP_SERIE_PAGO', 'CP'),
 
     /*
@@ -58,21 +90,65 @@ return [
         'BBVA REC VER 6464'      => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => ''],
         'BBVA REC REY 3802'      => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => ''],
         'Santander Rec Ver'      => ['clave_sat' => '014', 'cuenta' => '', 'clabe' => ''],
+        'BBVA REC ALT'           => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => ''],
+        'BBVA REC ENS'           => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => ''],
 
         // ---------------- InTactics SC - Dólares ----------------
         'Santander DLLS Nog 2628' => ['clave_sat' => '014', 'cuenta' => '8250084262', 'clabe' => '014778825008426286'], // Nogales 82500842628
         'Santander Dlls ZLO 6205' => ['clave_sat' => '014', 'cuenta' => '8250113620', 'clabe' => '014778825011362052'], // Manzanillo 82-50113620-5
 
         // ---------------- Intshipperts (INT2512223A1) ----------------
-        'BBVA Rec Intshipperts 1586' => ['clave_sat' => '012', 'cuenta' => '0126671586', 'clabe' => '012778001266715869'],
-        // Otras cuentas BBVA de Intshipperts en los estados de cuenta (no están en el catálogo de bancos receptores):
-        //   0127029152 / CLABE 012778001270291528
-        //   0126672108 / CLABE 012778001266721086
+        // Cuenta y alias tal como están en el catálogo de cuentas de CONTPAQi de Intshipperts
+        'BBVA Rec Intshipperts 1586' => ['clave_sat' => '012', 'cuenta' => '0126671586', 'clabe' => '012778001266715869', 'alias' => 'BBVA RECAUDADORA'],
+        // Otra cuenta de Intshipperts en CONTPAQi (no es banco receptor de ingresos):
+        //   0126672108 / CLABE 012778001266721086 → alias "BBVA IMPUESTOS"
+        // En los estados de cuenta también aparece 0127029152 / CLABE 012778001270291528 (no está en CONTPAQi)
 
         // ---------------- Transportactics (TRA180712V36) ----------------
-        'BBVA Rec Transpo 1903'       => ['clave_sat' => '012', 'cuenta' => '0113100790', 'clabe' => '012778001131007903'], // VERIFICAR: la terminación 1903 no coincide con la cuenta 0113100790
-        'Santander Rec Transpo 1347'  => ['clave_sat' => '014', 'cuenta' => '6550711134', 'clabe' => ''], // 65-50711134-7 (Cuenta tradicional)
-        'Santander DLLS Transpo 5154' => ['clave_sat' => '014', 'cuenta' => '8250089515', 'clabe' => ''], // 82-50089515-4 (Cuenta dólares morales)
+        // Cuenta y alias tal como están en el catálogo de cuentas de CONTPAQi de Transportactics.
+        // La terminación correcta de la BBVA es 7903 (CLABE ...007903); en el catálogo de bancos receptores dice 1903.
+        'BBVA Rec Transpo 1903'       => ['clave_sat' => '012', 'cuenta' => '0113100790', 'clabe' => '012778001131007903', 'alias' => 'BBVA RECAUDADORA TRANSPORTACTICS 7903'],
+        'Santander Rec Transpo 1347'  => ['clave_sat' => '014', 'cuenta' => '6550711134', 'clabe' => '', 'alias' => 'SANTANDER RECAUDADORA 1347'], // 65-50711134-7 (Cuenta tradicional)
+        'Santander DLLS Transpo 5154' => ['clave_sat' => '014', 'cuenta' => '8250089515', 'clabe' => '', 'alias' => 'SANTANDER DOLARES 5154'],     // 82-50089515-4 (Cuenta dólares morales)
+    ],
+
+    /*
+    | Datos de CONTPAQi de las otras empresas emisoras. Transportactics e Intshipperts son
+    | empresas distintas en CONTPAQi (otro RFC), así que sus conceptos y series no son los de InTactics.
+    | Si un valor está vacío, el REP de esa empresa NO se genera (para no mandar datos de InTactics).
+    |   concepto_pago    [encDOCUMENTO]    Concepto del REP (mismo formato que en InTactics, p. ej. 100014.02026)
+    |   serie_pago       [encSERIE]        Serie del REP
+    |   saldar_documento [SaldarDOCUMENTO] Concepto de la factura que se salda
+    |   saldar_serie     [SaldarSERIE]     Serie de la factura (si el XML no la trae)
+    |   lugar_expedicion [encLUGAREXPED]   CP de expedición de la empresa (opcional; si no, el del endpoint)
+    */
+    'empresas' => [
+        'TRANSPORTACTICS' => [
+            // 1041 Pago del cliente SOL 40
+            'concepto_pago'    => env('REP_TRANSPO_CONCEPTO_PAGO', '1041'),
+            'serie_pago'       => env('REP_TRANSPO_SERIE_PAGO', 'CP'),
+            'saldar_documento' => env('REP_TRANSPO_SALDAR_DOCUMENTO', '520174.0'),
+            'saldar_serie'     => env('REP_TRANSPO_SALDAR_SERIE', ''),
+            'saldar_series'    => [
+                'NOGALES'    => 'NOG',
+                'LAREDO'     => 'NLD',
+                'TIJUANA'    => 'TIJ',
+                'MEXICALI'   => 'MXL',
+                'MANZANILLO' => 'ZLO',
+                'VERACRUZ'   => 'VER',
+                'ALTAMIRA'   => 'ALT',
+                'ENSENADA'   => 'ENS',
+            ],
+            'lugar_expedicion' => env('REP_TRANSPO_LUGAR_EXPEDICION', ''),
+        ],
+        'INTSHIPPERTS' => [
+            // 101 Pago del cliente SOL
+            'concepto_pago'    => env('REP_INTSHIPPERTS_CONCEPTO_PAGO', '101'),
+            'serie_pago'       => env('REP_INTSHIPPERTS_SERIE_PAGO', 'CP'),
+            'saldar_documento' => env('REP_INTSHIPPERTS_SALDAR_DOCUMENTO', '520174.0'),
+            'saldar_serie'     => env('REP_INTSHIPPERTS_SALDAR_SERIE', 'ZLO'),
+            'lugar_expedicion' => env('REP_INTSHIPPERTS_LUGAR_EXPEDICION', ''),
+        ],
     ],
 
     /*
@@ -85,6 +161,9 @@ return [
         'TIJUANA'    => env('REP_CP_TIJUANA', ''),
         'MEXICALI'   => env('REP_CP_MEXICALI', ''),
         'MANZANILLO' => env('REP_CP_MANZANILLO', ''),
+        'VERACRUZ'   => env('REP_CP_VERACRUZ', ''),
+        'ALTAMIRA'   => env('REP_CP_ALTAMIRA', ''),
+        'ENSENADA'   => env('REP_CP_ENSENADA', ''),
     ],
 
 ];

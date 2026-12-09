@@ -706,8 +706,8 @@
     <ModalComplementoPago :mostrar="showModalComplemento" :ingreso="ingresoParaComplemento"
       @cerrar="showModalComplemento = false" @generar="procesarComplementoBackend" />
 
-    <ModalVerDocumento :mostrar="showModalVerDocumento" :url-pdf="urlDocumentoActivo" :titulo="tituloDocumentoActivo"
-      @cerrar="showModalVerDocumento = false" />
+    <ModalVerDocumento :mostrar="showModalVerDocumento" :url-pdf="urlDocumentoActivo" :url-xml="urlXmlActivo"
+      :titulo="tituloDocumentoActivo" @cerrar="showModalVerDocumento = false" />
 
     <ModalEnviarCorreo :mostrar="showModalEnviarCorreo" :ingreso="ingresoParaCorreo"
       @cerrar="showModalEnviarCorreo = false" />
@@ -761,6 +761,8 @@ export default {
       showModalEditarSaldo: false,
       showModalEditarIngreso: false,
       showModalComplemento: false,
+      urlDocumentoActivo: '',
+      urlXmlActivo: '',
 
       showModalEnviarCorreo: false,
       ingresoParaCorreo: null,
@@ -1227,8 +1229,10 @@ export default {
       this.showModalComplemento = true;
     },
     visualizarComplemento(item) {
-      this.tituloDocumentoActivo = `Complemento - ${item.cliente} (${item.sucursal_origen})`;
+      const folio = item.folio_complemento ? ` ${item.folio_complemento}` : '';
+      this.tituloDocumentoActivo = `Complemento${folio} - ${item.cliente} (${item.sucursal_origen})`;
       this.urlDocumentoActivo = `/ingresos-conciliados/${item.id}/complemento/pdf`;
+      this.urlXmlActivo = `/ingresos-conciliados/${item.id}/complemento/xml`;
       this.showModalVerDocumento = true;
     },
     enviarCorreoComplemento(item) {

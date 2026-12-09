@@ -466,9 +466,8 @@ const CONCEPTOS_POR_TIPO = {
     { key: 'monto_cfdi', label: 'Honorarios', campoIngreso: 'honorarios' }
   ],
   intshipperts: [
-    { key: 'anticipo', label: 'Anticipo' },
-    { key: 'flete', label: 'Alman / Flete' },
-    { key: 'monto_cfdi', label: 'Facturado', campoIngreso: 'honorarios' }
+    { key: 'flete', label: 'Factura Intshipperts' },
+    { key: 'anticipo', label: 'ALMAN' }
   ],
   transportactics: [
     { key: 'flete', label: 'Flete (XML)' },
@@ -558,7 +557,7 @@ export default {
       return CONCEPTOS_GPC[this.tipo] || CONCEPTOS_GPC.general;
     },
     mostrarGpc() {
-      return this.tipo !== 'transportactics';
+      return this.tipo !== 'transportactics' && this.tipo !== 'intshipperts';
     },
     tieneProveedores() {
       return this.tipo === 'general';
@@ -568,7 +567,10 @@ export default {
     },
     sucursalCorta() {
       const sucursal = String((this.ingreso && this.ingreso.sucursal_origen) || '').toUpperCase();
-      const abreviaturas = { NOGALES: 'NOG', LAREDO: 'NLD', TIJUANA: 'TIJ', MEXICALI: 'MXL', MANZANILLO: 'ZLO' };
+      const abreviaturas = {
+        NOGALES: 'NOG', LAREDO: 'NLD', TIJUANA: 'TIJ', MEXICALI: 'MXL', 
+        MANZANILLO: 'ZLO', VERACRUZ: 'VER', ALTAMIRA: 'ALT', ENSENADA: 'ENS'
+      };
       const ciudad = Object.keys(abreviaturas).find(c => sucursal.includes(c));
       return ciudad ? abreviaturas[ciudad] : (sucursal || 'N/A');
     },
@@ -643,6 +645,9 @@ export default {
     totalDesglose() {
       if (this.tipo === 'transportactics') {
         return this.sumas.flete;
+      }
+      if (this.tipo === 'intshipperts') {
+        return this.redondear(this.sumas.flete + this.sumas.anticipo);
       }
       return this.redondear(this.sumaGpc + this.sumas.monto_cfdi);
     },
@@ -720,6 +725,9 @@ export default {
           referencia_original: f.referencia_original || null,
           referencia: String(f.referencia || '').trim()
         };
+        if (this.tipo === 'intshipperts') {
+          salida.monto_cfdi = this.redondear(salida.flete + salida.anticipo);
+        }
         CAMPOS_NUMERICOS.forEach(campo => {
           salida[campo] = this.redondear(this.aNumero(f[campo]));
         });

@@ -4,10 +4,9 @@
     <div class="bg-white rounded-xl shadow-2xl w-full max-w-6xl flex flex-col overflow-hidden" style="height: 90vh;">
 
       <!-- Header -->
-     <div class="px-6 py-4 flex justify-between items-center shrink-0 shadow-md z-10"
+      <div class="px-6 py-4 flex justify-between items-center gap-4 shrink-0 shadow-md z-10"
         style="background-color: #2A3A4D;">
-        <h3 class="text-white font-bold text-xl tracking-wide flex items-center">
-          <!-- Ícono de Ojo / Visualizar SVG -->
+        <h3 class="text-white font-bold text-xl tracking-wide flex items-center min-w-0">
           <svg class="w-6 h-6 text-gray-300 mr-2 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z">
             </path>
@@ -15,14 +14,37 @@
               d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z">
             </path>
           </svg>
-          <span class="text-gray-400 mr-2">Visualizando:</span> {{ titulo }}
+          <span class="text-gray-400 mr-2 shrink-0">Visualizando:</span>
+          <span class="truncate">{{ titulo }}</span>
         </h3>
-        <button @click="cerrar"
-          class="text-gray-400 hover:text-white transition-colors bg-gray-700 hover:bg-gray-600 rounded-full p-2">
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-          </svg>
-        </button>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <a :href="urlDescargaPdf"
+            class="px-4 py-2 rounded-lg font-bold text-sm text-white bg-red-600 hover:bg-red-700 transition-colors flex items-center gap-2"
+            title="Descargar PDF">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+            </svg>
+            PDF
+          </a>
+          <a v-if="urlXml" :href="urlXml"
+            class="px-4 py-2 rounded-lg font-bold text-sm text-white bg-blue-600 hover:bg-blue-700 transition-colors flex items-center gap-2"
+            title="Descargar XML">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+            </svg>
+            XML
+          </a>
+          <button @click="cerrar"
+            class="text-gray-400 hover:text-white transition-colors bg-gray-700 hover:bg-gray-600 rounded-full p-2 ml-2"
+            title="Cerrar">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <!-- Body / Visor PDF -->
@@ -54,7 +76,17 @@ export default {
   props: {
     mostrar: { type: Boolean, default: false },
     urlPdf: { type: String, required: true },
+    urlXml: { type: String, default: '' },
     titulo: { type: String, default: 'Documento' }
+  },
+  computed: {
+    // Misma URL del visor, pero el servidor la manda como descarga
+    urlDescargaPdf() {
+      if (!this.urlPdf) {
+        return '';
+      }
+      return this.urlPdf + (this.urlPdf.includes('?') ? '&' : '?') + 'descargar=1';
+    }
   },
   data() {
     return {

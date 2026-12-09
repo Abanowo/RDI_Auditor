@@ -104,11 +104,15 @@ class IngresoConciliadoController extends Controller
             )
             ->leftJoin('empresas', 'ingresos_conciliados.cliente_id', '=', 'empresas.id')
             ->addSelect([
-                'folio_complemento' => ComplementoPago::select('folio')
+                'folio_complemento' => ComplementoPago::selectRaw("COALESCE(CONCAT(IFNULL(serie, ''), folio), REPLACE(ruta_xml, '.xml', ''))")
                     ->whereColumn('ingreso_conciliado_id', 'ingresos_conciliados.id')
-                    ->whereNotNull('folio')
-                    ->orderBy('created_at', 'desc')
-                    ->limit(1)
+                    ->where(function ($q) {
+                        $q->whereNotNull('folio')->orWhere(function ($q2) {
+                            $q2->whereNotNull('ruta_xml')->where('ruta_xml', '!=', '');
+                        });
+                    })
+                    ->orderBy('id', 'desc')
+                    ->limit(1),
             ]);
 
         // ==========================================
@@ -775,7 +779,7 @@ class IngresoConciliadoController extends Controller
                     'pedimento_detectado' => [],
                     'cliente_detectado' => null,
                     'operaciones' => [],
-                    'metodo_pago' => 'PUE'
+                    'metodo_pago' => null
                 ];
 
                 $ultimoCliente = '';
@@ -904,12 +908,10 @@ class IngresoConciliadoController extends Controller
                     $terminosParaTransito[] = $pedimentoBusqueda;
                     $terminosParaTransito[] = $pedimentoCompleto;
 
+                    // Folio de la factura que viene en la referencia (ej. "3711-6031615 ZLO6748 / ZLOI591" → 6748)
                     $folioFacturaZlo = '';
                     if (count($partes) > 1) {
-                        $folioFacturaZlo = preg_replace('/[^0-9]/', '', $partes[1]);
-                        if (!empty($folioFacturaZlo)) {
-                            $resultados['folio_sc'][] = $folioFacturaZlo;
-                        }
+                        $folioFacturaZlo = ltrim(preg_replace('/[^0-9]/', '', $partes[1]), '0');
                     }
 
                     // [FIX 2] Traemos todas las candidatas y elegimos en PHP la de Manzanillo;
@@ -973,6 +975,8 @@ class IngresoConciliadoController extends Controller
                         $op_cfdi = 0;
                         $op_gpc = 0;
                         $op_honorariosXML = 0;
+                        $folioXmlOperacion = null;
+                        $resXml = null;
 
                         $impuestosPref = 0;
                         $garantiasPref = 0;
@@ -1013,7 +1017,6 @@ class IngresoConciliadoController extends Controller
 
                                     $folioPrefActual = $prefactura['encabezado']['folio'] ?? $prefactura['encabezado']['factura'] ?? $prefactura['encabezado']['serie_folio'] ?? '';
                                     if (!empty($folioPrefActual)) {
-                                        $resultados['folio_sc'][] = preg_replace('/[^0-9]/', '', $folioPrefActual);
                                         $folioPref = $folioPrefActual;
                                     }
 
@@ -1200,20 +1203,60 @@ class IngresoConciliadoController extends Controller
 
                                 $honorariosXmlBlock = 0;
                                 $folioXmlBlock = null;
+                                $metodoXmlBlock = null;
+
+                                // Solo se acepta el XML de la factura de la agencia:
+                                // 1) si la referencia trae folio (ZLO6748), el Folio del XML debe ser ese;
+                                // 2) si no trae folio, la Serie del XML debe ser de Manzanillo (ZLO...).
+                                // Así se descartan XML de proveedores (naviera, flete, etc.) que traen el pedimento en el nombre.
+                                $respaldoXml = null;
 
                                 foreach ($candidatos as $archivo) {
                                     $urlCandidate = $archivo['url']['normal'] ?? null;
-                                    if ($urlCandidate) {
-                                        $resXml = $this->extraerHonorariosAgenciaXML($urlCandidate, $folioFacturaZlo, $sucursalBuscada);
-                                        if ($resXml['honorarios'] > 0) {
-                                            $honorariosXmlBlock = $resXml['honorarios'];
-                                            $folioXmlBlock = $resXml['folio'];
-                                            if (!empty($resXml['metodo_pago']) && strtoupper($resXml['metodo_pago']) === 'PPD') {
-                                                $resultados['metodo_pago'] = 'PPD';
-                                            }
+                                    if (!$urlCandidate) {
+                                        continue;
+                                    }
+
+                                    $resXml = $this->extraerHonorariosAgenciaXML($urlCandidate, $folioFacturaZlo, $sucursalBuscada);
+                                    if (($resXml['honorarios'] ?? 0) <= 0) {
+                                        continue;
+                                    }
+
+                                    $folioDelXml = ltrim(preg_replace('/[^0-9]/', '', (string) ($resXml['folio'] ?? '')), '0');
+                                    $serieDelXml = strtoupper((string) ($resXml['serie'] ?? ''));
+                                    $esSerieZlo = $serieDelXml !== '' && (str_starts_with($serieDelXml, 'ZLO') || str_starts_with($serieDelXml, 'MANZ'));
+
+                                    if ($folioFacturaZlo !== '') {
+                                        if ($folioDelXml === $folioFacturaZlo) {
+                                            $respaldoXml = $resXml;
                                             break;
                                         }
+                                        Log::info('[ZLO CFDI] XML descartado: el folio no coincide con la referencia', [
+                                            'archivo'     => $archivo['name'] ?? '',
+                                            'folio_xml'   => $resXml['folio'] ?? null,
+                                            'serie_xml'   => $serieDelXml,
+                                            'folio_ref'   => $folioFacturaZlo,
+                                        ]);
+                                        continue;
                                     }
+
+                                    if ($esSerieZlo) {
+                                        $respaldoXml = $resXml;
+                                        break;
+                                    }
+
+                                    Log::info('[ZLO CFDI] XML descartado: la serie no es de Manzanillo', [
+                                        'archivo'   => $archivo['name'] ?? '',
+                                        'folio_xml' => $resXml['folio'] ?? null,
+                                        'serie_xml' => $serieDelXml,
+                                    ]);
+                                }
+
+                                if ($respaldoXml) {
+                                    $resXml = $respaldoXml;
+                                    $honorariosXmlBlock = (float) $resXml['honorarios'];
+                                    $folioXmlBlock = $resXml['folio'];
+                                    $metodoXmlBlock = strtoupper((string) ($resXml['metodo_pago'] ?? ''));
                                 }
 
                                 if ($honorariosXmlBlock > 0) {
@@ -1221,21 +1264,65 @@ class IngresoConciliadoController extends Controller
                                     $op_honorariosXML += $honorariosXmlBlock;
                                 }
                                 if ($folioXmlBlock) {
-                                    $resultados['folio_sc'][] = $folioXmlBlock;
+                                    $folioXmlOperacion = $folioXmlBlock;
                                 }
+
+                                // El método de pago sale del XML; si alguna factura es PPD, el ingreso es PPD
+                                if (in_array($metodoXmlBlock, ['PPD', 'PUE'], true) && $resultados['metodo_pago'] !== 'PPD') {
+                                    $resultados['metodo_pago'] = $metodoXmlBlock;
+                                }
+
+                                // [LOG] Por qué no se tomó el XML (honorarios en 0 → queda PUE)
+                                if ($honorariosXmlBlock <= 0) {
+                                    Log::info('[ZLO CFDI] No se obtuvieron honorarios del XML', [
+                                        'idOp'        => $idOp,
+                                        'idPadre'     => $idPadre,
+                                        'folio_sheet' => $folioFacturaZlo,
+                                        'pedimento'   => $pedimentoBusqueda,
+                                        'candidatos'  => array_values(array_map(function ($a) {
+                                            return ($a['name'] ?? '') . ' [' . ($a['pivot']['type'] ?? '') . ']';
+                                        }, $candidatos)),
+                                        'ultimo_xml'  => $resXml['debug'] ?? null,
+                                    ]);
+                                }
+                            } else {
+                                Log::info('[ZLO CFDI] La operación no tiene archivos', ['idOp' => $idOp, 'idPadre' => $idPadre]);
                             }
+                        
                         }
 
                         $op_gpc = $anticipoPref + $garantiasPref + $navieraPref + $impuestosPref;
                         $op_cfdi = $op_honorariosXML;
 
                         $folioLimpio = '';
-                        if (!empty($folioPref)) {
-                            $folioLimpio = preg_replace('/[^0-9]/', '', $folioPref);
+                        if (!empty($folioXmlOperacion)) {
+                            $folioLimpio = preg_replace('/[^0-9]/', '', $folioXmlOperacion);
                         }
-                        if (empty($folioLimpio) && !empty($folioFacturaZlo)) {
+                        if ($folioLimpio === '' && !empty($folioFacturaZlo)) {
                             $folioLimpio = $folioFacturaZlo;
                         }
+                        if ($folioLimpio === '' && !empty($folioPref)) {
+                            $folioLimpio = preg_replace('/[^0-9]/', '', $folioPref);
+                            Log::info('[ZLO] Se usó el folio de la prefactura como folio de la factura', [
+                                'idOp'  => $idOp,
+                                'folio' => $folioLimpio,
+                            ]);
+                        }
+
+                        // Un solo folio por operación en folio_sc
+                        if ($folioLimpio !== '') {
+                            $resultados['folio_sc'][] = $folioLimpio;
+                        }
+
+                        Log::info('[ZLO] Folio elegido', [
+                            'pedimentoReal' => $pedimentoReal,
+                            'idOp'          => $idOp,
+                            'xml'           => $folioXmlOperacion,
+                            'referencia'    => $folioFacturaZlo,
+                            'prefactura'    => $folioPref,
+                            'final'         => $folioLimpio,
+                            'metodo_pago'   => $resultados['metodo_pago'],
+                        ]);
 
                         $resultados['operaciones'][] = [
                             'id'               => $idOp,
@@ -1464,7 +1551,7 @@ class IngresoConciliadoController extends Controller
                 'operation_type' => null,
                 'pedimento_detectado' => [],
                 'operaciones' => [],
-                'metodo_pago' => 'PUE'
+                'metodo_pago' => null
             ];
 
             foreach ($bloquesEncontrados as $idxBloque => $bloqueFinal) {
@@ -1755,8 +1842,11 @@ class IngresoConciliadoController extends Controller
                                         if ($resXml['honorarios'] > 0) {
                                             $honorariosXmlBlock = $resXml['honorarios'];
                                             $folioXmlBlock = $resXml['folio'];
-                                            if (!empty($resXml['metodo_pago']) && strtoupper($resXml['metodo_pago']) === 'PPD') {
-                                                $resultados['metodo_pago'] = 'PPD';
+
+                                            // El método de pago sale del XML; si alguna factura es PPD, el ingreso es PPD
+                                            $metodoXmlBlock = strtoupper((string) ($resXml['metodo_pago'] ?? ''));
+                                            if (in_array($metodoXmlBlock, ['PPD', 'PUE'], true) && $resultados['metodo_pago'] !== 'PPD') {
+                                                $resultados['metodo_pago'] = $metodoXmlBlock;
                                             }
                                             break;
                                         }
@@ -1895,6 +1985,13 @@ class IngresoConciliadoController extends Controller
             return response()->json(['error' => 'Error interno: ' . $e->getMessage()], 500);
         }
     }
+
+    /**
+     * Folio de la factura de honorarios de una operación. La referencia puede ser el folio o el pedimento:
+     * 1. El folio que mandó el modal (viene de la columna I del Sheet).
+     * 2. El folio con que ya se registró antes esa misma operación (mismo pedimento).
+     * 3. Un segmento de la referencia que no sea pedimento (7 dígitos) ni patente (4 dígitos antes del pedimento).
+     */
 
     /**
      * Folio de la factura de honorarios de una operación. La referencia puede ser el folio o el pedimento:
@@ -2850,7 +2947,8 @@ class IngresoConciliadoController extends Controller
             'desglose_naviera' => 0,
             'folio_sc' => [],
             'pedimento_detectado' => [],
-            'operaciones' => []
+            'operaciones' => [],
+            'metodo_pago' => null,
         ];
 
         $totalFleteCfdi = 0;
@@ -3025,6 +3123,10 @@ class IngresoConciliadoController extends Controller
                                     $urlsProcesadas[] = $urlNormal;
                                     $totalFleteCfdi += $montoXML;
                                     $montoCfdiOp += $montoXML;
+                                    $metodoXml = $datosFactura['metodo_pago'] ?? null;
+                                    if ($metodoXml && $resultados['metodo_pago'] !== 'PPD') {
+                                        $resultados['metodo_pago'] = $metodoXml;
+                                    }
                                     
                                     if (empty($facturaFleteOp) && !empty($datosFactura['folio'])) {
                                         $facturaFleteOp = $datosFactura['folio'];
@@ -3099,12 +3201,14 @@ class IngresoConciliadoController extends Controller
             'desglose_naviera'    => 0,
             'folio_sc'            => [],
             'pedimento_detectado' => [],
-            'operaciones'         => []
+            'operaciones'         => [],
+            'metodo_pago'         => null,
         ];
 
-        $logDebug = [];
-        $totalFacturasXML = 0; 
-        $pedimentosLimpios = []; 
+        $totalFacturasXML = 0;
+        $pedimentosLimpios = [];
+        $operacionesProcesadas = [];
+        $xmlProcesados = [];
 
         foreach ($terminosBuscados as $termino) {
             $termLimpio = strtoupper(trim($termino));
@@ -3120,81 +3224,153 @@ class IngresoConciliadoController extends Controller
             }
 
             $pedimentoBusqueda = trim($pedimentoBusqueda);
+            if ($pedimentoBusqueda === '') {
+                continue;
+            }
             $pedimentosLimpios[] = $pedimentoBusqueda;
 
-            $pedimentoDB = DB::table('pedimiento')
-                ->where('num_pedimiento', 'LIKE', "%{$pedimentoBusqueda}%")
-                ->orderBy('id_pedimiento', 'desc')
-                ->first();
+            // Todas las operaciones con ese pedimento (puede haber varios pedimentos con los mismos dígitos)
+            $candidatas = collect();
 
-            if ($pedimentoDB) {
-                $resultados['pedimento_detectado'][] = $pedimentoDB->num_pedimiento;
+            $impos = DB::table('operaciones_importacion')
+                ->join('pedimiento', 'operaciones_importacion.id_pedimiento', '=', 'pedimiento.id_pedimiento')
+                ->where('pedimiento.num_pedimiento', 'LIKE', "%{$pedimentoBusqueda}%")
+                ->orderBy('operaciones_importacion.id_importacion', 'desc')
+                ->select('operaciones_importacion.id_importacion as id_op', 'operaciones_importacion.parent', 'pedimiento.num_pedimiento')
+                ->get();
+            foreach ($impos as $o) {
+                $candidatas->push((object) [
+                    'id'        => $o->id_op,
+                    'parent'    => $o->parent ?? null,
+                    'pedimento' => $o->num_pedimiento,
+                    'tipoApi'   => 'importaciones',
+                    'opType'    => 'App\Models\OperacionImportacion',
+                ]);
+            }
 
-                $impo = DB::table('operaciones_importacion')->where('id_pedimiento', $pedimentoDB->id_pedimiento)->first();
-                $expo = DB::table('operaciones_exportacion')->where('id_pedimiento', $pedimentoDB->id_pedimiento)->first();
+            $expos = DB::table('operaciones_exportacion')
+                ->join('pedimiento', 'operaciones_exportacion.id_pedimiento', '=', 'pedimiento.id_pedimiento')
+                ->where('pedimiento.num_pedimiento', 'LIKE', "%{$pedimentoBusqueda}%")
+                ->orderBy('operaciones_exportacion.id_exportacion', 'desc')
+                ->select('operaciones_exportacion.id_exportacion as id_op', 'operaciones_exportacion.parent', 'pedimiento.num_pedimiento')
+                ->get();
+            foreach ($expos as $o) {
+                $candidatas->push((object) [
+                    'id'        => $o->id_op,
+                    'parent'    => $o->parent ?? null,
+                    'pedimento' => $o->num_pedimiento,
+                    'tipoApi'   => 'exportaciones',
+                    'opType'    => 'App\Models\OperacionExportacion',
+                ]);
+            }
 
-                $idOp = null;
-                $tipoApi = null;
-                $opType = null;
+            if ($candidatas->isEmpty()) {
+                Log::info('[INTSHIPPERTS] Sin operaciones para el pedimento', ['pedimento' => $pedimentoBusqueda]);
+                continue;
+            }
 
-                if ($impo) {
-                    $idOp = $impo->id_importacion;
-                    $tipoApi = 'importaciones';
-                    $opType = 'App\Models\OperacionImportacion';
-                } elseif ($expo) {
-                    $idOp = $expo->id_exportacion;
-                    $tipoApi = 'exportaciones';
-                    $opType = 'App\Models\OperacionExportacion';
+            // Se revisan las candidatas hasta encontrar la que tenga facturas de Intshipperts
+            $operacionElegida = null;
+            $montoCfdiOp = 0;
+            $facturaOpStr = null;
+            $revisados = [];
+
+            foreach ($candidatas->take(5) as $cand) {
+                $llave = $cand->tipoApi . '-' . $cand->id;
+                if (isset($operacionesProcesadas[$llave])) {
+                    $operacionElegida = false; // ya se sumó con otro término
+                    break;
                 }
 
-                if ($idOp) {
-                    $archivos = [];
-                    $urlApi = "https://sistema.intactics.com/v3/operaciones/{$tipoApi}/{$idOp}/get-files-momentaneo";
-                    $respOp = Http::withoutVerifying()->timeout(10)->get($urlApi);
+                $archivos = $this->archivosOperacionIntshipperts($cand->tipoApi, $cand->id, $cand->parent);
+                $montoCand = 0;
+                $folioCand = null;
 
-                    if ($respOp->successful() && is_array($respOp->json())) {
-                        $archivos = array_merge($archivos, $respOp->json());
+                foreach ($archivos as $archivo) {
+                    $nombre = (string) ($archivo['name'] ?? '');
+                    if (strtolower(pathinfo($nombre, PATHINFO_EXTENSION)) !== 'xml') {
+                        continue;
+                    }
+                    $urlXml = $archivo['url']['normal'] ?? null;
+                    if (!$urlXml || isset($xmlProcesados[$urlXml])) {
+                        continue;
                     }
 
-                    $montoCfdiOp = 0;
-                    $facturaOpStr = null;
+                    $datosFactura = $this->extraerDatosXML($urlXml);
+                    $carpeta = strtoupper(str_replace([' ', '-', '_'], '', (string) ($archivo['pivot']['type'] ?? '')));
+                    $esIntshipperts = $this->esEmisorIntshipperts($datosFactura['emisor'] ?? '', $datosFactura['rfc_emisor'] ?? '')
+                        || str_contains($carpeta, 'INTSHIPP');
 
-                    foreach ($archivos as $archivo) {
-                        $ext = strtolower(pathinfo($archivo['name'] ?? '', PATHINFO_EXTENSION));
-
-                        if ($ext === 'xml') {
-                            $urlXml = $archivo['url']['normal'] ?? null;
-                            if ($urlXml) {
-                                $datosFactura = $this->extraerDatosXML($urlXml);
-
-                                if ($datosFactura['total'] > 0 && str_contains(strtoupper($datosFactura['emisor']), 'INTSHIPPERT')) {
-                                    $montoItem = (float) $datosFactura['total'];
-                                    $totalFacturasXML += $montoItem;
-                                    $montoCfdiOp += $montoItem;
-
-                                    if (!empty($datosFactura['folio'])) {
-                                        $resultados['folio_sc'][] = $datosFactura['folio'];
-                                        $facturaOpStr = $datosFactura['folio'];
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    $resultados['operaciones'][] = [
-                        'id'              => $idOp,
-                        'type'            => $opType,
-                        'folio'           => $pedimentoDB->num_pedimiento,
-                        'referencia'      => $pedimentoDB->num_pedimiento,
-                        'monto_cfdi'      => round($montoCfdiOp, 2),
-                        'monto_gpc'       => 0,
-                        'flete'           => round($montoCfdiOp, 2),
-                        'anticipo'        => 0,
-                        'factura_flete'   => $facturaOpStr,
-                        'proveedor_flete' => 'INTSHIPPERTS',
+                    $revisados[] = [
+                        'op'      => $llave,
+                        'archivo' => $nombre,
+                        'carpeta' => $archivo['pivot']['type'] ?? '',
+                        'emisor'  => $datosFactura['emisor'] ?? '',
+                        'total'   => $datosFactura['total'] ?? 0,
+                        'tomado'  => $esIntshipperts && ($datosFactura['total'] ?? 0) > 0 && empty($datosFactura['es_gpc']),
                     ];
+
+                    if (!$esIntshipperts || ($datosFactura['total'] ?? 0) <= 0 || !empty($datosFactura['es_gpc'])) {
+                        continue;
+                    }
+
+                    $xmlProcesados[$urlXml] = true;
+                    $montoCand += (float) $datosFactura['total'];
+
+                    if (!empty($datosFactura['folio'])) {
+                        $resultados['folio_sc'][] = $datosFactura['folio'];
+                        $folioCand = $folioCand ?: $datosFactura['folio'];
+                    }
+
+                    // El método de pago sale de la factura; si alguna es PPD, el ingreso es PPD
+                    $metodoXml = $datosFactura['metodo_pago'] ?? null;
+                    if ($metodoXml && $resultados['metodo_pago'] !== 'PPD') {
+                        $resultados['metodo_pago'] = $metodoXml;
+                    }
+                }
+
+                if ($montoCand > 0) {
+                    $operacionElegida = $cand;
+                    $montoCfdiOp = $montoCand;
+                    $facturaOpStr = $folioCand;
+                    break;
                 }
             }
+
+            Log::info('[INTSHIPPERTS] XML revisados', [
+                'pedimento'  => $pedimentoBusqueda,
+                'candidatas' => $candidatas->take(5)->map(function ($c) {
+                    return $c->tipoApi . '-' . $c->id . ' (' . $c->pedimento . ')';
+                })->all(),
+                'xml'        => $revisados,
+            ]);
+
+            if ($operacionElegida === false) {
+                continue;
+            }
+
+            // Sin factura: se registra la operación más reciente para que el ALMAN se pueda asignar
+            if ($operacionElegida === null) {
+                $operacionElegida = $candidatas->first();
+            }
+
+            $operacionesProcesadas[$operacionElegida->tipoApi . '-' . $operacionElegida->id] = true;
+            $totalFacturasXML += $montoCfdiOp;
+            $resultados['pedimento_detectado'][] = $operacionElegida->pedimento;
+
+            $resultados['operaciones'][] = [
+                'id'              => $operacionElegida->id,
+                'type'            => $operacionElegida->opType,
+                'folio'           => $operacionElegida->pedimento,
+                'referencia'      => $operacionElegida->pedimento,
+                'folio_factura'   => $facturaOpStr ? ($this->normalizarFolioFactura($facturaOpStr) ?: null) : null,
+                'monto_cfdi'      => round($montoCfdiOp, 2),
+                'monto_gpc'       => 0,
+                'flete'           => round($montoCfdiOp, 2),
+                'anticipo'        => 0,
+                'factura_flete'   => $facturaOpStr,
+                'proveedor_flete' => 'INTSHIPPERTS',
+            ];
         }
 
         $almanFleteTotal = 0;
@@ -3232,7 +3408,7 @@ class IngresoConciliadoController extends Controller
                             if (str_contains($pedimentoCelda, $pedLimpio)) {
                                 $montoLimpio = (float) str_replace(['$', ',', ' '], '', $montoCelda);
                                 $almanFleteTotal += $montoLimpio;
-                                
+
                                 foreach ($resultados['operaciones'] as &$op) {
                                     if (str_contains($op['folio'], $pedLimpio)) {
                                         $op['anticipo'] += $montoLimpio;
@@ -3252,7 +3428,7 @@ class IngresoConciliadoController extends Controller
             Log::error('Error leyendo ALMAN: ' . $e->getMessage());
         }
 
-        $resultados['anticipo']   = round($almanFleteTotal, 2); 
+        $resultados['anticipo']   = round($almanFleteTotal, 2);
         $resultados['flete']      = round($totalFacturasXML, 2);
         $resultados['honorarios'] = round($totalFacturasXML, 2);
 
@@ -3261,10 +3437,48 @@ class IngresoConciliadoController extends Controller
         }
 
         $resultados['pedimento_detectado'] = implode(', ', array_unique($resultados['pedimento_detectado']));
-        $resultados['folio_sc'] = implode(', ', array_unique($resultados['folio_sc']));
-        $resultados['operaciones'] = collect($resultados['operaciones'])->unique('id')->values()->all();
+        $resultados['folio_sc'] = implode(', ', array_unique(array_filter($resultados['folio_sc'])));
+        $resultados['operaciones'] = collect($resultados['operaciones'])->unique(function ($op) {
+            return $op['type'] . '-' . $op['id'];
+        })->values()->all();
 
         return response()->json($resultados);
+    }
+
+    /**
+     * Archivos de la operación y de su operación padre (las facturas pueden estar en cualquiera de las dos).
+     */
+    private function archivosOperacionIntshipperts(string $tipoApi, $idOp, $idPadre = null): array
+    {
+        $archivos = [];
+
+        foreach (array_filter([$idOp, $idPadre]) as $id) {
+            try {
+                $resp = Http::withoutVerifying()->timeout(10)
+                    ->get("https://sistema.intactics.com/v3/operaciones/{$tipoApi}/{$id}/get-files-momentaneo");
+                if ($resp->successful() && is_array($resp->json())) {
+                    $archivos = array_merge($archivos, $resp->json());
+                }
+            } catch (\Throwable $e) {
+                Log::warning('[INTSHIPPERTS] No se pudieron leer los archivos de la operación', ['id' => $id, 'error' => $e->getMessage()]);
+            }
+        }
+
+        return $archivos;
+    }
+
+    /**
+     * El emisor es Intshipperts (por nombre, con o sin espacios, o por RFC si se configura en services.intshipperts_rfc).
+     */
+    private function esEmisorIntshipperts(string $emisor, string $rfc = ''): bool
+    {
+        $nombre = strtoupper(preg_replace('/[^A-Za-z]/', '', $emisor));
+        if (str_contains($nombre, 'INTSHIPP')) {
+            return true;
+        }
+
+        $rfcIntshipperts = strtoupper(trim((string) config('services.intshipperts_rfc', '')));
+        return $rfcIntshipperts !== '' && strtoupper(trim($rfc)) === $rfcIntshipperts;
     }
     /**
      * Extrae información del XML utilizando SimpleXML y Regex como respaldo,
@@ -3281,7 +3495,8 @@ class IngresoConciliadoController extends Controller
             'folio'       => null,
             'serie'       => '',
             'descripcion' => '',
-            'es_gpc'      => false
+            'es_gpc'      => false,
+            'metodo_pago' => null,
         ];
 
         if (!$rutaXml) {
@@ -3313,6 +3528,7 @@ class IngresoConciliadoController extends Controller
             $folio = null;
             $serie = null;
             $descripcion = '';
+            $metodo_pago = null;
 
             // INTENTO 1: Lector XML Nativo de PHP
             try {
@@ -3321,6 +3537,9 @@ class IngresoConciliadoController extends Controller
                     $total = isset($xmlObj['Total']) ? (float) $xmlObj['Total'] : null;
                     $moneda = isset($xmlObj['Moneda']) ? strtoupper((string) $xmlObj['Moneda']) : null;
                     $fecha = isset($xmlObj['Fecha']) ? explode('T', (string) $xmlObj['Fecha'])[0] : null;
+                    if (isset($xmlObj['MetodoPago'])) {
+                        $metodoPago = strtoupper(trim((string) $xmlObj['MetodoPago']));
+                    }
 
                     if (isset($xmlObj['Serie'])) {
                         $serie = strtoupper((string) $xmlObj['Serie']);
@@ -3362,6 +3581,10 @@ class IngresoConciliadoController extends Controller
 
                 if ($fecha === null && preg_match('/Fecha=["\']([^"\']+)["\']/is', $comprobanteAttrs, $mFecha)) {
                     $fecha = explode('T', $mFecha[1])[0];
+                }
+
+                if ($metodoPago === null && preg_match('/MetodoPago=["\'](PUE|PPD)["\']/is', $comprobanteAttrs, $mMetodo)) {
+                    $metodoPago = strtoupper($mMetodo[1]);
                 }
 
                 if ($moneda === null && preg_match('/Moneda=["\']([A-Z]{3})["\']/is', $comprobanteAttrs, $mMoneda)) {
@@ -3406,7 +3629,8 @@ class IngresoConciliadoController extends Controller
                 'folio'       => $folio,
                 'serie'       => $serieUpper,
                 'descripcion' => trim($descripcion),
-                'es_gpc'      => $esGpc
+                'es_gpc'      => $esGpc,
+                'metodo_pago' => in_array($metodoPago, ['PUE', 'PPD'], true) ? $metodoPago : null,
             ];
         } catch (\Throwable $e) {
             Log::error("Error parseando XML {$rutaXml}: " . $e->getMessage());
@@ -4217,7 +4441,16 @@ class IngresoConciliadoController extends Controller
     private function sucursalCortaDesglose($sucursal): string
     {
         $sucursal = strtoupper((string) $sucursal);
-        $abreviaturas = ['NOGALES' => 'NOG', 'LAREDO' => 'NLD', 'TIJUANA' => 'TIJ', 'MEXICALI' => 'MXL', 'MANZANILLO' => 'ZLO'];
+        $abreviaturas = [
+            'NOGALES'    => 'NOG',
+            'LAREDO'     => 'NLD',
+            'TIJUANA'    => 'TIJ',
+            'MEXICALI'   => 'MXL',
+            'MANZANILLO' => 'ZLO',
+            'VERACRUZ'   => 'VER',
+            'ALTAMIRA'   => 'ALT',
+            'ENSENADA'   => 'ENS',
+        ];
 
         foreach ($abreviaturas as $ciudad => $corta) {
             if (str_contains($sucursal, $ciudad)) {
@@ -4245,9 +4478,11 @@ class IngresoConciliadoController extends Controller
     }
 
     /**
-     * Crea, actualiza o elimina el saldo a favor / en contra del ingreso (misma lógica que store() y update()).
+     * Crea, actualiza o elimina el saldo a favor / en contra del ingreso.
+     * Saldo = depósito - (GPC + honorarios).
+     * El motivo opcional (saldo_favor_nota) se agrega al concepto.
      */
-    private function sincronizarSaldoFavor($ingreso, bool $tieneOperaciones)
+    private function sincronizarSaldoFavor($ingreso, bool $tieneOperaciones, ?string $nota = null)
     {
         $montoDeposito = round((float) $ingreso->monto_deposito, 2);
         $totalGpc      = round((float) $ingreso->total_gpc, 2);
@@ -4255,10 +4490,21 @@ class IngresoConciliadoController extends Controller
         $costoTotal    = round($totalGpc + $honorarios, 2);
         $diferencia    = round($montoDeposito - $costoTotal, 2);
 
-        if ($tieneOperaciones && $costoTotal > 0 && abs($diferencia) > 0.05) {
-            $referenciaBase = trim($ingreso->referencia ?? $ingreso->folio_sc ?? '');
+        Log::info('[SALDO FAVOR] Cálculo', [
+            'ingreso_id'        => $ingreso->id,
+            'deposito'          => $montoDeposito,
+            'total_gpc'         => $totalGpc,
+            'honorarios'        => $honorarios,
+            'costo_total'       => $costoTotal,
+            'diferencia'        => $diferencia,
+            'tiene_operaciones' => $tieneOperaciones,
+            'nota'              => $nota,
+        ]);
 
-            if (empty($referenciaBase)) {
+        if ($tieneOperaciones && $costoTotal > 0 && abs($diferencia) > 0.05) {
+            $referenciaBase = trim((string) ($ingreso->referencia ?? $ingreso->folio_sc ?? ''));
+
+            if ($referenciaBase === '') {
                 $conceptoFinal = 'F - Sin Referencia';
             } else {
                 $folios = array_filter(array_map('trim', explode(',', $referenciaBase)));
@@ -4267,7 +4513,12 @@ class IngresoConciliadoController extends Controller
                 }, $folios));
             }
 
-            SaldoFavor::updateOrCreate(
+            $nota = trim((string) $nota);
+            if ($nota !== '') {
+                $conceptoFinal .= ' · ' . mb_substr($nota, 0, 150, 'UTF-8');
+            }
+
+            $saldo = SaldoFavor::updateOrCreate(
                 ['ingreso_conciliado_id' => $ingreso->id],
                 [
                     'cliente_id'      => $ingreso->cliente_id,
@@ -4276,11 +4527,26 @@ class IngresoConciliadoController extends Controller
                     'monto'           => $diferencia,
                     'estatus'         => 'VIGENTE',
                     'fecha_deteccion' => $ingreso->fecha,
-                    'concepto'        => $conceptoFinal
+                    'concepto'        => $conceptoFinal,
                 ]
             );
+
+            Log::info('[SALDO FAVOR] Guardado', [
+                'ingreso_id' => $ingreso->id,
+                'saldo_id'   => $saldo->id,
+                'monto'      => $diferencia,
+                'concepto'   => $conceptoFinal,
+            ]);
         } else {
-            SaldoFavor::where('ingreso_conciliado_id', $ingreso->id)->delete();
+            $eliminados = SaldoFavor::where('ingreso_conciliado_id', $ingreso->id)->delete();
+
+            Log::info('[SALDO FAVOR] Sin saldo', [
+                'ingreso_id' => $ingreso->id,
+                'motivo'     => !$tieneOperaciones
+                    ? 'El ingreso no tiene operaciones'
+                    : ($costoTotal <= 0 ? 'El desglose está en 0' : 'La diferencia es menor a 5 centavos'),
+                'eliminados' => $eliminados,
+            ]);
         }
     }
 
@@ -4327,6 +4593,10 @@ class IngresoConciliadoController extends Controller
 
         if (strtoupper((string) $ingreso->metodo_pago) === 'PUE') {
             return response()->json(['error' => 'El ingreso es PUE: el complemento de pago solo aplica a facturas PPD.'], 422);
+        }
+
+        if (!in_array(strtoupper((string) $ingreso->metodo_pago), ['PUE', 'PPD'], true)) {
+            return response()->json(['error' => 'No se identificó el método de pago de la factura. Edita el ingreso y vuelve a buscar para leerlo del XML.'], 422);
         }
 
         $generador = new GeneradorTxtRep();
@@ -4404,7 +4674,7 @@ class IngresoConciliadoController extends Controller
 
         // Carpeta por ingreso: el REP de cada parcialidad de la misma factura lleva el mismo nombre,
         // así no se sobrescriben entre sí. Si se vuelve a generar el del mismo ingreso, se reemplaza.
-        $rutaTxt = 'complementos_pago/txt/' . $nombreArchivo;
+        $rutaTxt = $nombreArchivo;
 
         /** @var \Illuminate\Filesystem\FilesystemAdapter $discoPersonalizado */
         $discoPersonalizado = Storage::disk('storageOldProyect');
@@ -4412,28 +4682,38 @@ class IngresoConciliadoController extends Controller
 
         // Registrar el TXT ligado al ingreso:
         // si el ingreso ya tiene complemento, se le agrega el TXT; si no, se crea el registro solo con el ingreso y el TXT
-        $complemento = ComplementoPago::where('ingreso_conciliado_id', $ingreso->id)
-            ->orderBy('created_at', 'desc')
-            ->orderBy('id', 'desc')
-            ->first();
+        $datosTxt = [
+            'ruta_txt'   => $rutaTxt,
+            'nombre_txt' => $nombreArchivo,
+            'updated_at' => now(),
+        ];
 
-        if ($complemento) {
-            $complemento->ruta_txt   = $rutaTxt;
-            $complemento->nombre_txt = $nombreArchivo;
-            $complemento->save();
+        // Si el ingreso ya tiene un registro de complemento, se le agrega el TXT; si no, se crea
+        $complementoId = DB::table('complemento_pago')
+            ->where('ingreso_conciliado_id', $ingreso->id)
+            ->orderBy('id', 'desc')
+            ->value('id');
+
+        if ($complementoId) {
+            DB::table('complemento_pago')->where('id', $complementoId)->update($datosTxt);
         } else {
-            $complemento = ComplementoPago::create([
+            $complementoId = DB::table('complemento_pago')->insertGetId($datosTxt + [
                 'ingreso_conciliado_id' => $ingreso->id,
-                'ruta_txt'              => $rutaTxt,
-                'nombre_txt'            => $nombreArchivo,
+                'timbrado'              => 0,
+                'created_at'            => now(),
             ]);
         }
 
+        // Confirmación de lo que quedó guardado
+        $guardado = DB::table('complemento_pago')->where('id', $complementoId)->first(['ruta_txt', 'nombre_txt']);
+
         Log::info('[REP] TXT generado', [
-            'ingreso_id' => $ingreso->id,
-            'archivo'    => $rutaTxt,
-            'timbrar'    => $opciones['timbrar'],
-            'usuario'    => optional(auth()->user())->email,
+            'ingreso_id'     => $ingreso->id,
+            'complemento_id' => $complementoId,
+            'ruta_txt'       => $guardado->ruta_txt ?? null,
+            'nombre_txt'     => $guardado->nombre_txt ?? null,
+            'timbrar'        => $opciones['timbrar'],
+            'usuario'        => optional(auth()->user())->email,
         ]);
 
         return response($contenido, 200, [
@@ -4761,8 +5041,8 @@ class IngresoConciliadoController extends Controller
                     $archivoPdf = base64_decode($base64Pdf);
                     $archivoXml = base64_decode($base64Xml);
 
-                    $nombrePdf = "complementos_pago/CP_{$folio}_" . time() . ".pdf";
-                    $nombreXml = "complementos_pago/CP_{$folio}_" . time() . ".xml";
+                    $nombrePdf = "CP{$folio}.pdf";
+                    $nombreXml = "CP{$folio}.xml";
 
                     /** @var \Illuminate\Filesystem\FilesystemAdapter $discoPersonalizado */
                     $discoPersonalizado = Storage::disk('storageOldProyect');
@@ -4824,16 +5104,54 @@ class IngresoConciliadoController extends Controller
             ], 500);
         }
     }
-    public function verComplementoPdf($id)
+
+    /**
+     * Complemento del ingreso con archivos: primero el que tiene PDF guardado; si no, el último con folio.
+     */
+    private function complementoConArchivos($id)
+    {
+        return ComplementoPago::where('ingreso_conciliado_id', $id)
+            ->where(function ($q) {
+                $q->where(function ($q2) {
+                    $q2->whereNotNull('ruta_pdf')->where('ruta_pdf', '!=', '');
+                })->orWhereNotNull('folio');
+            })
+            ->orderByRaw("CASE WHEN ruta_pdf IS NOT NULL AND ruta_pdf <> '' THEN 0 ELSE 1 END")
+            ->orderBy('id', 'desc')
+            ->first();
+    }
+
+    public function verComplementoPdf(Request $request, $id)
     {
         try {
-            $complemento = ComplementoPago::where('ingreso_conciliado_id', $id)
-                ->whereNotNull('folio')
-                ->latest()
-                ->first();
+            $complemento = $this->complementoConArchivos($id);
 
-            if (!$complemento || !$complemento->folio) {
+            if (!$complemento) {
                 return response('<h1>Error 404</h1><p>No se encontró el Complemento.</p>', 404)->header('Content-Type', 'text/html');
+            }
+
+            $disposicion = $request->boolean('descargar') ? 'attachment' : 'inline';
+
+            // 1. PDF guardado en storageOldProyect (el que dejó rep:buscar-xml o el timbrado)
+            if (!empty($complemento->ruta_pdf)) {
+                /** @var \Illuminate\Filesystem\FilesystemAdapter $disco */
+                $disco = Storage::disk('storageOldProyect');
+
+                if ($disco->exists($complemento->ruta_pdf)) {
+                    return response($disco->get($complemento->ruta_pdf), 200)
+                        ->header('Content-Type', 'application/pdf')
+                        ->header('Content-Disposition', $disposicion . '; filename="' . basename($complemento->ruta_pdf) . '"');
+                }
+
+                Log::warning('[verComplementoPdf] El PDF registrado no está en el disco', [
+                    'ingreso_id' => $id,
+                    'ruta_pdf'   => $complemento->ruta_pdf,
+                ]);
+            }
+
+            // 2. Sin PDF guardado: se pide a Contpaqi con la serie y el folio
+            if (empty($complemento->folio)) {
+                return response('<h1>Error 404</h1><p>El complemento todavía no tiene PDF.</p>', 404)->header('Content-Type', 'text/html');
             }
 
             $payloadPdf = [
@@ -4857,140 +5175,92 @@ class IngresoConciliadoController extends Controller
 
             if ($response->successful()) {
                 $data = $response->json();
-
-                // ==========================================
-                // 2. BUSCAMOS EL BASE64 EN LA RUTA EXACTA
-                // ==========================================
                 $pdfBase64 = $data['raw']['response']['contpaqiResponse']['model']['documentoDigital']['contenido'] ?? null;
 
                 if (!empty($pdfBase64)) {
-                    $archivoDecodificado = base64_decode($pdfBase64);
-
-                    // Devolvemos el archivo binario para que el iframe lo lea directo
-                    return response($archivoDecodificado, 200)
+                    return response(base64_decode($pdfBase64), 200)
                         ->header('Content-Type', 'application/pdf')
-                        // Usamos 'inline' para que se visualice en el navegador en lugar de descargar forzosamente
-                        ->header('Content-Disposition', 'inline; filename="Complemento_' . $complemento->serie . '_' . $complemento->folio . '.pdf"');
+                        ->header('Content-Disposition', $disposicion . '; filename="Complemento_' . $complemento->serie . '_' . $complemento->folio . '.pdf"');
                 }
 
-                // Si la API respondió 200 OK pero no mandó el Base64, mostramos el JSON para depurar
                 return response("<h1>Documento Timbrado, pero PDF no encontrado.</h1><pre>" . json_encode($data, JSON_PRETTY_PRINT) . "</pre>", 200)->header('Content-Type', 'text/html');
             }
 
-            // Si la API falló a nivel HTTP (ej. 500, 404)
             return response("<h1>Error de API ({$response->status()})</h1><pre>" . htmlspecialchars($response->body()) . "</pre>", $response->status())->header('Content-Type', 'text/html');
         } catch (\Exception $e) {
             return response('<h1>Error Interno</h1><p>' . $e->getMessage() . '</p>', 500)->header('Content-Type', 'text/html');
         }
     }
 
+    /**
+     * Descarga el XML guardado del complemento.
+     */
+    public function descargarComplementoXml($id)
+    {
+        $complemento = ComplementoPago::where('ingreso_conciliado_id', $id)
+            ->whereNotNull('ruta_xml')
+            ->where('ruta_xml', '!=', '')
+            ->orderBy('id', 'desc')
+            ->first();
+
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $disco */
+        $disco = Storage::disk('storageOldProyect');
+
+        if (!$complemento || !$disco->exists($complemento->ruta_xml)) {
+            return response('<h1>Error 404</h1><p>El complemento todavía no tiene XML.</p>', 404)->header('Content-Type', 'text/html');
+        }
+
+        return $disco->download($complemento->ruta_xml, basename($complemento->ruta_xml), [
+            'Content-Type' => 'application/xml',
+        ]);
+    }
+
     public function enviarCorreoComplemento(Request $request, $id)
     {
-        // 1. Validamos que nos manden un arreglo de correos (gracias a vue-multiselect)
         $request->validate([
             'correos'   => 'required|array|min:1',
-            'correos.*' => 'email' // Valida que cada elemento del arreglo sea un email válido
+            'correos.*' => 'email'
         ]);
 
         try {
-            $complemento = ComplementoPago::where('ingreso_conciliado_id', $id)->latest()->first();
             $ingreso = IngresoConciliado::find($id);
+            $complemento = $this->complementoConArchivos($id);
 
-            if (!$complemento || !$complemento->folio) {
+            if (!$ingreso || !$complemento) {
                 return response()->json(['error' => 'No se encontró el Complemento para este ingreso.'], 404);
             }
 
-            // Guardamos el arreglo de correos
-            $correosDestino = $request->correos;
-
-            $folio = (int) $complemento->folio;
-
             // ==========================================
-            // 2. PAYLOADS PARA SOLICITAR PDF Y XML
+            // 1. PDF Y XML: los guardados en storageOldProyect; si no hay, se piden a Contpaqi
             // ==========================================
-            $payloadPdf = [
-                '$type' => 'GenerarDocumentoDigitalRequest',
-                'model' => [
-                    'llaveDocumento' => [
-                        'conceptoCodigo' => '100014.0',
-                        'serie'          => 'CP',
-                        'folio'          => $folio
-                    ]
-                ],
-                'options' => [
-                    'tipo' => 'Pdf',
-                    'nombrePlantilla' => 'REP Intactics.rdl'
-                ]
-            ];
+            $archivos = $this->archivosComplemento($complemento);
 
-            $payloadXml = [
-                '$type' => 'GenerarDocumentoDigitalRequest',
-                'model' => [
-                    'llaveDocumento' => [
-                        'conceptoCodigo' => '100014.0',
-                        'serie'          => 'CP',
-                        'folio'          => $folio
-                    ]
-                ],
-                'options' => [
-                    'tipo' => 'Xml',
-                    'nombrePlantilla' => ''
-                ]
-            ];
-
-            // ==========================================
-            // 3. REALIZAMOS LAS PETICIONES A LA API
-            // ==========================================
-            $responsePdf = Http::withoutVerifying()
-                ->timeout(60)
-                ->post('https://sistema.intactics.com/v3/contpaqi/api/requests', $payloadPdf);
-
-            $responseXml = Http::withoutVerifying()
-                ->timeout(60)
-                ->post('https://sistema.intactics.com/v3/contpaqi/api/requests', $payloadXml);
-
-            if (!$responsePdf->successful() || !$responseXml->successful()) {
-                Log::error("Fallo API Contpaqi al obtener archivos para Complemento ID: {$id}");
-                return response()->json(['error' => 'Error al comunicarse con Contpaqi para obtener los documentos.'], 500);
+            if (!$archivos['pdf'] || !$archivos['xml']) {
+                return response()->json(['error' => $archivos['error'] ?? 'No se pudo obtener el PDF o el XML del complemento.'], 404);
             }
 
-            $dataPdf = $responsePdf->json();
-            $dataXml = $responseXml->json();
+            // Serie, folio y fecha: los registrados o, si no hay, los del XML (Comprobante)
+            $datosXml = $this->datosComprobanteXml($archivos['xml']);
+            $serie = $complemento->serie ?: ($datosXml['serie'] ?: 'CP');
+            $folio = $complemento->folio ?: $datosXml['folio'];
+            $folioDocumento = $folio ? "{$serie}-{$folio}" : pathinfo((string) $complemento->ruta_xml, PATHINFO_FILENAME);
 
-            // Extraemos los Base64 de la ruta correcta
-            $pdfBase64 = $dataPdf['raw']['response']['contpaqiResponse']['model']['documentoDigital']['contenido'] ?? null;
-            $xmlBase64 = $dataXml['raw']['response']['contpaqiResponse']['model']['documentoDigital']['contenido'] ?? null;
-
-            if (!$pdfBase64 || !$xmlBase64) {
-                return response()->json(['error' => 'No se pudo obtener el contenido del documento PDF o XML desde el PAC.'], 404);
-            }
-
-            // Decodificamos a binario para poder adjuntarlos "al vuelo"
-            $pdfDecoded = base64_decode($pdfBase64);
-            $xmlDecoded = base64_decode($xmlBase64);
+            $fechaBase = $complemento->fecha ?: ($datosXml['fecha'] ?: $complemento->created_at);
+            $fechaDocumento = $fechaBase ? Carbon::parse($fechaBase)->format('d-m-Y') : date('d-m-Y');
 
             // ==========================================
-            // 4. ARMAMOS VARIABLES PARA LA VISTA BLADE Y MAIL
+            // 2. VARIABLES PARA LA VISTA DEL CORREO
             // ==========================================
-            $variableEmpresa = $request->input('sucursal', '');
-
-            if (empty($variableEmpresa) && $ingreso) {
-                $variableEmpresa = $ingreso->sucursal_origen ?? '';
-            }
+            $variableEmpresa = $request->input('sucursal', '') ?: ($ingreso->sucursal_origen ?? '');
 
             $nombreEmpresaEmisora = 'InTactics';
-
             if (str_contains(strtoupper($variableEmpresa), 'TRANSPORTACTICS')) {
                 $nombreEmpresaEmisora = 'Transportactics';
             } elseif (str_contains(strtoupper($variableEmpresa), 'INTSHIPPERTS')) {
                 $nombreEmpresaEmisora = 'INTSHIPPERTS';
             }
 
-            if (app()->environment('production')) {
-                $remitente = auth()->user();
-            } else {
-                $remitente = User::find(3);
-            }
+            $remitente = app()->environment('production') ? auth()->user() : User::find(3);
 
             $nombreRemitente = $remitente->nombre ?? $remitente->name ?? 'Usuario No Identificado';
             $apellidosRemitente = $remitente->apellidos ?? $remitente->last_name ?? '';
@@ -4999,34 +5269,22 @@ class IngresoConciliadoController extends Controller
             $nombreArchivoFirma = ($remitente && $remitente->signature_image) ? $remitente->signature_image : 'firma_generica.png';
             $urlFirmaLista = "https://sistema.intactics.com/v3/storage/firmas_usuarios/{$nombreArchivoFirma}?v=" . time();
 
-            // ==========================================
-            // BLINDAJE PARA OBTENER EL NOMBRE DEL CLIENTE
-            // ==========================================
+            // Nombre del cliente: catálogo o captura manual
             $nombreClienteFinal = 'Estimado Cliente';
-
-            if ($ingreso) {
-                // 1. Si existe un cliente_id, lo buscamos en el catálogo de clientes
-                if (!empty($ingreso->cliente_id)) {
-                    $clienteDB = DB::table('empresas')->where('id', $ingreso->cliente_id)->first();
-
-                    if ($clienteDB && !empty($clienteDB->nombre)) {
-                        $nombreClienteFinal = $clienteDB->nombre;
-                    } else {
-                        // Fallback: Si el ID existe pero no se encontró, leemos el texto crudo
-                        $nombreClienteFinal = $ingreso->getRawOriginal('cliente') ?: 'Estimado Cliente';
-                    }
-                }
-                // 2. Si NO hay cliente_id (ingreso manual), tomamos la columna de texto cruda
-                else {
-                    $nombreClienteFinal = $ingreso->getRawOriginal('cliente') ?: 'Estimado Cliente';
-                }
+            if (!empty($ingreso->cliente_id)) {
+                $clienteDB = DB::table('empresas')->where('id', $ingreso->cliente_id)->first();
+                $nombreClienteFinal = ($clienteDB && !empty($clienteDB->nombre))
+                    ? $clienteDB->nombre
+                    : ($ingreso->getRawOriginal('cliente') ?: 'Estimado Cliente');
+            } else {
+                $nombreClienteFinal = $ingreso->getRawOriginal('cliente') ?: 'Estimado Cliente';
             }
 
             $datosCorreo = [
-                'folioDocumento'     => 'CP' . '-' . $folio,
-                'fechaDocumento'     => $complemento->fecha ? Carbon::parse($complemento->fecha)->format('d-m-Y') : date('d-m-Y'),
+                'folioDocumento'     => $folioDocumento,
+                'fechaDocumento'     => $fechaDocumento,
                 'nombreCliente'      => $nombreClienteFinal,
-                'referencia'         => $ingreso ? ($ingreso->folio_sc ?? 'N/A') : 'N/A',
+                'referencia'         => $ingreso->folio_sc ?? 'N/A',
                 'empresaEmisora'     => $nombreEmpresaEmisora,
                 'sucursalPura'       => $variableEmpresa,
                 'urlFirma'           => $urlFirmaLista,
@@ -5035,49 +5293,156 @@ class IngresoConciliadoController extends Controller
             ];
 
             // ==========================================
-            // 5. ENVIAMOS EL CORREO A TRAVÉS DE LA CLASE
+            // 3. ENVÍO
             // ==========================================
-            Log::info("Enviando Complemento de Pago (ID: {$id}) a destinatarios.", ['correos' => $correosDestino]);
+            $correosDestino = app()->environment('production') ? $request->correos : 'carlos.perez@intactics.com';
 
+            Log::info("Enviando Complemento de Pago (ingreso {$id})", [
+                'complemento' => $folioDocumento,
+                'origen'      => $archivos['origen'],
+                'correos'     => $correosDestino,
+            ]);
+
+            $correo = Mail::to($correosDestino);
             if (app()->environment('production')) {
-                // En producción, enviamos a los correos reales
-                $correosDestino = $request->correos;
-                // Llamamos a la clase Mailable y agregamos copia a Finanzas
-                Mail::to($correosDestino)
-                    ->cc('finanzas@intactics.com')
-                    ->send(new ComplementoPagoMail($ingreso, $datosCorreo, $pdfDecoded, $xmlDecoded));
-            } else {
-                // En desarrollo, enviamos a un correo de prueba para evitar envíos masivos
-                $correosDestino = 'carlos.perez@intactics.com';
-                // Llamamos a la clase Mailable y agregamos copia a Finanzas
-                Mail::to($correosDestino)
-                    ->send(new ComplementoPagoMail($ingreso, $datosCorreo, $pdfDecoded, $xmlDecoded));
+                $correo->cc('finanzas@intactics.com');
             }
+            $correo->send(new ComplementoPagoMail(
+                $ingreso,
+                $datosCorreo,
+                $archivos['pdf'],
+                $archivos['xml'],
+                $archivos['nombre_pdf'],
+                $archivos['nombre_xml']
+            ));
 
-
-            if ($ingreso) {
-                $ingreso->estado_envio = 'ENVIADO';
-                $ingreso->save();
-            }
+            $ingreso->estado_envio = 'ENVIADO';
+            $ingreso->save();
 
             return response()->json([
                 'success' => true,
-                'message' => "El correo con los archivos PDF y XML ha sido enviado exitosamente a todos los destinatarios."
+                'message' => "El complemento {$folioDocumento} se envió con su PDF y XML a todos los destinatarios."
             ]);
         } catch (\Exception $e) {
-            Log::error("ERROR al enviar complemento (ID: {$id}): " . $e->getMessage(), [
+            Log::error("ERROR al enviar complemento (ingreso {$id}): " . $e->getMessage(), [
                 'archivo' => $e->getFile(),
-                'linea' => $e->getLine()
+                'linea'   => $e->getLine()
             ]);
             return response()->json(['error' => 'Ocurrió un error al enviar el correo. Revisa los logs para más detalles.'], 500);
         }
     }
+
+    /**
+     * Contenido del PDF y XML del complemento: primero los guardados en storageOldProyect,
+     * si no están, se piden a Contpaqi con la serie y el folio.
+     */
+    private function archivosComplemento($complemento): array
+    {
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $disco */
+        $disco = Storage::disk('storageOldProyect');
+
+        $pdf = (!empty($complemento->ruta_pdf) && $disco->exists($complemento->ruta_pdf)) ? $disco->get($complemento->ruta_pdf) : null;
+        $xml = (!empty($complemento->ruta_xml) && $disco->exists($complemento->ruta_xml)) ? $disco->get($complemento->ruta_xml) : null;
+
+        if ($pdf && $xml) {
+            return [
+                'pdf'        => $pdf,
+                'xml'        => $xml,
+                'nombre_pdf' => basename($complemento->ruta_pdf), // CP17332.pdf, tal como se guardó
+                'nombre_xml' => basename($complemento->ruta_xml), // CP17332.xml
+                'origen'     => 'storage',
+            ];
+        }
+
+        if (empty($complemento->folio)) {
+            return [
+                'pdf' => null, 'xml' => null, 'origen' => null,
+                'error' => 'El complemento todavía no tiene PDF y XML. Ejecuta rep:buscar-xml o espera a que se timbre.',
+            ];
+        }
+
+        $pedir = function (string $tipo) use ($complemento) {
+            $respuesta = Http::withoutVerifying()->timeout(60)->post('https://sistema.intactics.com/v3/contpaqi/api/requests', [
+                '$type' => 'GenerarDocumentoDigitalRequest',
+                'model' => [
+                    'llaveDocumento' => [
+                        'conceptoCodigo' => '100014.0',
+                        'serie'          => $complemento->serie ?: 'CP',
+                        'folio'          => (int) $complemento->folio,
+                    ],
+                ],
+                'options' => [
+                    'tipo'            => $tipo,
+                    'nombrePlantilla' => $tipo === 'Pdf' ? 'REP Intactics.rdl' : '',
+                ],
+            ]);
+
+            if (!$respuesta->successful()) {
+                return null;
+            }
+
+            $base64 = $respuesta->json()['raw']['response']['contpaqiResponse']['model']['documentoDigital']['contenido'] ?? null;
+            return $base64 ? base64_decode($base64) : null;
+        };
+
+        $pdf = $pdf ?: $pedir('Pdf');
+        $xml = $xml ?: $pedir('Xml');
+
+        // Si uno de los dos sí estaba guardado se conserva su nombre; el que viene de Contpaqi se nombra SERIE+FOLIO
+        $base = ($complemento->serie ?: 'CP') . $complemento->folio;
+
+        return [
+            'pdf'        => $pdf,
+            'xml'        => $xml,
+            'nombre_pdf' => !empty($complemento->ruta_pdf) ? basename($complemento->ruta_pdf) : $base . '.pdf',
+            'nombre_xml' => !empty($complemento->ruta_xml) ? basename($complemento->ruta_xml) : $base . '.xml',
+            'origen'     => 'contpaqi',
+            'error'      => (!$pdf || !$xml) ? 'No se pudo obtener el PDF o el XML desde Contpaqi.' : null,
+        ];
+    }
+
+    /**
+     * Serie, folio y fecha del CFDI de pago (atributos de cfdi:Comprobante, no los de DoctoRelacionado).
+     */
+    private function datosComprobanteXml(?string $xml): array
+    {
+        $datos = ['serie' => null, 'folio' => null, 'fecha' => null];
+
+        if (!$xml || !preg_match('/<[^>]*Comprobante\b[^>]*>/i', $xml, $etiqueta)) {
+            return $datos;
+        }
+
+        foreach (['serie' => 'Serie', 'folio' => 'Folio', 'fecha' => 'Fecha'] as $llave => $atributo) {
+            if (preg_match('/\s' . $atributo . '="([^"]*)"/', $etiqueta[0], $m)) {
+                $datos[$llave] = trim($m[1]);
+            }
+        }
+
+        return $datos;
+    }
+
+    /**
+     * Método de pago válido (PUE o PPD). Si no viene, se conserva el actual; si tampoco hay, queda vacío.
+     */
+    private function metodoPagoValido($valor, ?string $actual = null): ?string
+    {
+        $valor = strtoupper(trim((string) $valor));
+
+        if (in_array($valor, ['PUE', 'PPD'], true)) {
+            return $valor;
+        }
+
+        $actual = strtoupper(trim((string) $actual));
+        return in_array($actual, ['PUE', 'PPD'], true) ? $actual : null;
+    }
+
     public function store(Request $request)
     {
         DB::beginTransaction();
         Log::info('[STORE] Datos recibidos para LLC', [
             'llc_global'      => $request->input('llc'),
             'llc_usd_global'  => $request->input('llc_usd'),
+            'metodo_pago'     => $request->input('metodo_pago'),
             'operaciones'     => collect((array) $request->input('operaciones', []))->map(function ($op) {
                 return is_array($op) ? [
                     'referencia' => $op['referencia'] ?? $op['folio'] ?? $op['label'] ?? null,
@@ -5152,7 +5517,7 @@ class IngresoConciliadoController extends Controller
             $ingreso->desglose_naviera = (float)($request->desglose_naviera ?? 0);
             $ingreso->pago_proveedor = $pagoProvReal;
             $ingreso->honorarios = $honorariosReal;
-            $ingreso->metodo_pago = $request->metodo_pago ?? 'PUE';
+            $ingreso->metodo_pago = $this->metodoPagoValido($request->input('metodo_pago'));
 
             if ($isTransportactics) {
                 $ingreso->ganancia = $fleteReal - $pagoProvReal;
@@ -5268,44 +5633,16 @@ class IngresoConciliadoController extends Controller
                 DB::table('ingreso_operacion')->where('ingreso_id', $ingreso->id)->delete();
             }
 
-            // SALDO A FAVOR / EN CONTRA
-            $montoDeposito = round((float) $ingreso->monto_deposito, 2);
-            $totalGpc      = round((float) $ingreso->total_gpc, 2);
-            $honorarios    = round((float) $ingreso->honorarios, 2);
-            $costoTotal    = round($totalGpc + $honorarios, 2);
-            $diferencia    = round($montoDeposito - $costoTotal, 2);
-
-            if ($tieneOperaciones && $costoTotal > 0 && abs($diferencia) > 0.05) {
-                $referenciaBase = trim($ingreso->referencia ?? $ingreso->folio_sc ?? '');
-                
-                if (empty($referenciaBase)) {
-                    $conceptoFinal = 'F - Sin Referencia';
-                } else {
-                    $folios = array_filter(array_map('trim', explode(',', $referenciaBase)));
-                    $conceptoFinal = implode(', ', array_map(function ($folio) {return 'F - ' . $folio; }, $folios));
-                }
-
-                SaldoFavor::updateOrCreate(
-                    ['ingreso_conciliado_id' => $ingreso->id],
-                    [
-                        'cliente_id'      => $ingreso->cliente_id,
-                        'cliente'         => $ingreso->cliente,
-                        'sucursal_origen' => $ingreso->sucursal_origen,
-                        'monto'           => $diferencia,
-                        'estatus'         => 'VIGENTE',
-                        'fecha_deteccion' => $ingreso->fecha,
-                        'concepto'        => $conceptoFinal
-                    ]
-                );
-            } else {
-                SaldoFavor::where('ingreso_conciliado_id', $ingreso->id)->delete();
-            }
+            $this->sincronizarSaldoFavor($ingreso, $tieneOperaciones, $request->input('saldo_favor_nota'));
 
             DB::commit();
             return response()->json(['message' => 'Ingreso guardado exitosamente', 'data' => $ingreso]);
         } catch (\DomainException $e) {
             DB::rollBack();
             return response()->json(['error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            return response()->json(['error' => 'Error al guardar: ' . $e->getMessage()], 500);
         }
     }
 
@@ -5365,8 +5702,7 @@ class IngresoConciliadoController extends Controller
 
             $ingreso->monto_deposito = (float) str_replace(['$', ','], '', $request->monto_deposito ?? $ingreso->monto_deposito);
             $ingreso->total_gpc = $monto_gpc;
-            $ingreso->metodo_pago = $request->metodo_pago ?? 'PUE';
-
+            $ingreso->metodo_pago = $this->metodoPagoValido($request->input('metodo_pago'), $ingreso->metodo_pago);
             $ingreso->impuestos = (float)($request->impuestos ?? $ingreso->impuestos ?? 0);
             $ingreso->eci = (float)($request->eci ?? $ingreso->eci ?? 0);
             $ingreso->maniobras = (float)($request->maniobras ?? $ingreso->maniobras ?? 0);
@@ -5471,8 +5807,8 @@ class IngresoConciliadoController extends Controller
                         'referencia'           => $folioTexto,
                         'folio_factura'        => $this->folioFacturaDeOperacion($op),
                         'honorarios_facturado' => round($this->aNumero($op['honorarios_facturado'] ?? 0), 2),
+                        'gpc_facturado'        => round($this->aNumero($op['gpc_facturado'] ?? 0), 2),
                         'monto_cfdi'          => round($valorHonorarios, 2),
-                        'monto_gpc'           => round($montoGpcVal, 2),
                         
                         'anticipo'            => $montoOp('anticipo', 'anticipo'),
                         'impuestos'           => $montoOp('impuestos', 'impuestos'),
@@ -5489,8 +5825,8 @@ class IngresoConciliadoController extends Controller
 
                         'proveedor_maniobras' => $textoOp('proveedor_maniobras', 'proveedor_maniobras'),
                         'factura_maniobras'   => $textoOp('factura_maniobras', 'factura_maniobras'),
+                        'detalle_maniobras'   => $this->obtenerDetalleManiobras($op, $request, $totalElementos),
                         'proveedor_flete'     => $textoOp('proveedor_flete', 'proveedor_flete'),
-                        'factura_flete'       => $textoOp('factura_flete', 'factura_flete'),
                         'proveedor_muestras'  => $textoOp('proveedor_muestras', 'proveedor_muestras'),
                         'factura_muestras'    => $textoOp('factura_muestras', 'factura_muestras'),
                         'proveedor_llc'       => $textoOp('proveedor_llc', 'proveedor_llc'),
@@ -5513,45 +5849,16 @@ class IngresoConciliadoController extends Controller
                 DB::table('ingreso_operacion')->where('ingreso_id', $ingreso->id)->delete();
             }
 
-            // SALDO A FAVOR / EN CONTRA
-            $montoDeposito = round((float) $ingreso->monto_deposito, 2);
-            $totalGpc      = round((float) $ingreso->total_gpc, 2);
-            $honorarios    = round((float) $ingreso->honorarios, 2);
-            $costoTotal    = round($totalGpc + $honorarios, 2);
-            $diferencia    = round($montoDeposito - $costoTotal, 2);
-
-            if ($tieneOperaciones && $costoTotal > 0 && abs($diferencia) > 0.05) {
-
-                $referenciaBase = trim($ingreso->referencia ?? $ingreso->folio_sc ?? '');
-                
-                if (empty($referenciaBase)) {
-                    $conceptoFinal = 'F - Sin Referencia';
-                } else {
-                    $folios = array_filter(array_map('trim', explode(',', $referenciaBase)));
-                    $conceptoFinal = implode(', ', array_map(function ($folio) { return 'F - ' . $folio; }, $folios));
-                }
-
-                SaldoFavor::updateOrCreate(
-                    ['ingreso_conciliado_id' => $ingreso->id],
-                    [
-                        'cliente_id'      => $ingreso->cliente_id,
-                        'cliente'         => $ingreso->cliente,
-                        'sucursal_origen' => $ingreso->sucursal_origen,
-                        'monto'           => $diferencia,
-                        'estatus'         => 'VIGENTE',
-                        'fecha_deteccion' => $ingreso->fecha,
-                        'concepto'        => $conceptoFinal
-                    ]
-                );
-            } else {
-                SaldoFavor::where('ingreso_conciliado_id', $ingreso->id)->delete();
-            }
+            $this->sincronizarSaldoFavor($ingreso, $tieneOperaciones, $request->input('saldo_favor_nota'));
 
             DB::commit();
-            return response()->json(['message' => 'Ingreso actualizado exitosamente', 'data' => $ingreso]);
+            return response()->json(['message' => 'Ingreso guardado exitosamente', 'data' => $ingreso]);
         } catch (\DomainException $e) {
             DB::rollBack();
             return response()->json(['error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            return response()->json(['error' => 'Error al guardar: ' . $e->getMessage()], 500);
         }
     }
     public function destroy($id)
@@ -5577,10 +5884,8 @@ class IngresoConciliadoController extends Controller
             ]);
         } catch (\Exception $e) {
             DB::rollBack();
-            return response()->json([
-                'success' => false,
-                'error' => 'Error al eliminar el ingreso: ' . $e->getMessage()
-            ], 500);
+            Log::error('[UPDATE] Error al actualizar el ingreso ' . $id . ': ' . $e->getMessage(), ['linea' => $e->getLine()]);
+            return response()->json(['error' => 'No se pudo actualizar el ingreso: ' . $e->getMessage()], 500);
         }
     }
 

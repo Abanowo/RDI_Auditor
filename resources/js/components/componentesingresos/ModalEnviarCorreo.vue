@@ -73,9 +73,7 @@
                             <div>
                                 <h2 class="text-2xl font-black tracking-wide mb-2" style="color: #1b365d;">Complemento de Pago
                                 </h2>
-                                <p class="text-gray-500 text-base">Folio: <span class="font-black text-gray-800">CP-{{
-                                    previewFolioComp
-                                }}</span></p>
+                                <p class="text-gray-500 text-base">Folio: <span class="font-black text-gray-800">{{ previewFolioComp }}</span></p>
                             </div>
 
                             <!-- Simulación de Logo InTactics con CSS -->
@@ -128,10 +126,7 @@
                                 previewCliente
                             }}</strong>,</p>
 
-                            <p class="mb-8 text-[15px]">
-                                Por medio del presente le compartimos su complemento de pago<br>
-                                correspondiente a las facturas referenciadas.
-                            </p>
+                            <p style="color: #64748b; font-size: 13px; font-style: italic; margin-bottom: 0;">* Adjunto a este correo encontrará los archivos PDF y XML correspondientes a su documento fiscal.</p>
 
                             <!-- TABLA -->
                             <div class="w-full rounded-md overflow-hidden border border-gray-100">
@@ -460,7 +455,13 @@ export default {
             return (this.ingreso && this.ingreso.folio_sc) ? this.ingreso.folio_sc : 'N/A';
         },
         previewFolioComp() {
-            return (this.ingreso && this.ingreso.folio_complemento) ? this.ingreso.folio_complemento : 'Pendiente';
+            const folio = (this.ingreso && this.ingreso.folio_complemento) ? String(this.ingreso.folio_complemento).trim() : '';
+            if (!folio) {
+                return 'Pendiente';
+            }
+            // "CP17332" → "CP-17332"; si ya trae guion o es solo número, se deja igual
+            const partes = folio.match(/^([A-Za-z]+)-?(\d+)$/);
+            return partes ? `${partes[1].toUpperCase()}-${partes[2]}` : folio;
         },
         previewFecha() {
             return (this.ingreso && this.ingreso.fecha) ? this.ingreso.fecha : 'N/A';

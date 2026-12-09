@@ -88,28 +88,53 @@
             </div>
 
             <!-- FACTURAS DE HONORARIOS (PAGOS PARCIALES) -->
-            <div v-if="facturasHonorarios.length > 0" class="flex flex-wrap items-center gap-2">
-                <span class="text-sm font-bold text-gray-500 uppercase mr-1">Pagos a cuenta:</span>
-                <template v-for="f in facturasHonorarios">
-                    <span v-if="Number(f.total_facturado) > 0" :key="'fh-' + f.folio"
+            <div v-if="documentosPagos.length > 0" class="flex flex-col gap-2">
+
+                <!-- Resumen + botón (solo cuando son muchos folios) -->
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-sm font-bold text-gray-500 uppercase mr-1">Pagos a cuenta:</span>
+
+                    <template v-if="hayMuchosFolios">
+                        <span class="text-sm font-bold text-gray-700">
+                            {{ facturasHonorarios.length }} folios · {{ documentosPagos.length }} documentos
+                        </span>
+                        <span class="text-sm font-bold text-gray-700">
+                            · Abonado <span class="font-black">{{ formatearDinero(resumenPagos.abonado) }}</span>
+                        </span>
+                        <span v-if="resumenPagos.liquidados > 0"
+                            class="px-2 py-0.5 rounded-lg text-sm font-black bg-green-100 text-green-800 border border-green-200">
+                            ✓ {{ resumenPagos.liquidados }} liquidados
+                        </span>
+                        <span v-if="resumenPagos.pendientes > 0"
+                            class="px-2 py-0.5 rounded-lg text-sm font-black bg-orange-100 text-orange-800 border border-orange-200">
+                            {{ resumenPagos.pendientes }} pendientes · {{ formatearDinero(resumenPagos.saldoPendiente) }}
+                        </span>
+
+                        <button type="button" @click="mostrarFolios = !mostrarFolios"
+                            class="ml-1 px-3 py-1 rounded-lg text-sm font-bold text-indigo-700 bg-indigo-100 hover:bg-indigo-200 transition-colors flex items-center gap-1"
+                            :aria-expanded="mostrarFolios ? 'true' : 'false'">
+                            {{ mostrarFolios ? 'Ocultar folios' : 'Ver folios' }}
+                            <svg class="w-4 h-4 transition-transform" :class="mostrarFolios ? 'rotate-180' : ''"
+                                fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                            </svg>
+                        </button>
+                    </template>
+                </div>
+
+                <!-- Etiquetas: siempre si son pocos; si son muchos, solo al desplegar -->
+                <div v-if="!hayMuchosFolios || mostrarFolios" class="flex flex-wrap items-center gap-2"
+                    :class="hayMuchosFolios ? 'max-h-72 overflow-y-auto p-2 bg-gray-50 border border-gray-200 rounded-lg' : ''">
+                    <span v-for="d in documentosPagos" :key="d.key"
                         class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-sm font-bold"
-                        :class="f.estatus_honorarios === 'LIQUIDADA' ? 'bg-green-100 text-green-800 border-green-200' : 'bg-orange-100 text-orange-800 border-orange-200'">
-                        <span class="font-black">Honorarios {{ f.folio }}</span>
-                        <span class="font-semibold">Abono {{ formatearDinero(f.monto) }}<template v-if="f.parcialidad"> (parcialidad {{ f.parcialidad }})</template></span>
-                        <span class="px-2 py-0.5 rounded font-black" :class="f.estatus_honorarios === 'LIQUIDADA' ? 'bg-green-200' : 'bg-orange-200'">
-                            {{ f.estatus_honorarios === 'LIQUIDADA' ? 'Liquidada' : 'Pendiente ' + formatearDinero(f.saldo_pendiente) }}
+                        :class="d.liquidado ? 'bg-green-100 text-green-800 border-green-200' : 'bg-orange-100 text-orange-800 border-orange-200'">
+                        <span class="font-black">{{ d.tipo }} {{ d.folio }}</span>
+                        <span class="font-semibold">Abono {{ formatearDinero(d.abono) }}<template v-if="d.parcialidad"> (parcialidad {{ d.parcialidad }})</template></span>
+                        <span class="px-2 py-0.5 rounded font-black" :class="d.liquidado ? 'bg-green-200' : 'bg-orange-200'">
+                            {{ d.liquidado ? 'Liquidada' : 'Pendiente ' + formatearDinero(d.pendiente) }}
                         </span>
                     </span>
-                    <span v-if="Number(f.gpc_facturado) > 0" :key="'nc-' + f.folio"
-                        class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-sm font-bold"
-                        :class="f.estatus_gpc === 'LIQUIDADA' ? 'bg-green-100 text-green-800 border-green-200' : 'bg-orange-100 text-orange-800 border-orange-200'">
-                        <span class="font-black">Nota de cargo {{ f.folio }}</span>
-                        <span class="font-semibold">Abono {{ formatearDinero(f.monto_gpc) }}<template v-if="f.parcialidad_gpc"> (parcialidad {{ f.parcialidad_gpc }})</template></span>
-                        <span class="px-2 py-0.5 rounded font-black" :class="f.estatus_gpc === 'LIQUIDADA' ? 'bg-green-200' : 'bg-orange-200'">
-                            {{ f.estatus_gpc === 'LIQUIDADA' ? 'Liquidada' : 'Pendiente ' + formatearDinero(f.gpc_pendiente) }}
-                        </span>
-                    </span>
-                </template>
+                </div>
             </div>
         </div>
 
@@ -241,6 +266,11 @@ export default {
             required: true
         }
     },
+    data() {
+        return {
+            mostrarFolios: false
+        };
+    },
     computed: {
         referenciaLimpia() {
             const refBase = this.item.referencia || this.item.folio_sc || '';
@@ -266,11 +296,59 @@ export default {
             return Array.isArray(this.item.facturas_honorarios) ? this.item.facturas_honorarios : [];
         },
 
+        // Una entrada por documento (factura de honorarios y/o nota de cargo de cada folio)
+        documentosPagos() {
+            const lista = [];
+            this.facturasHonorarios.forEach(f => {
+                if (Number(f.total_facturado) > 0) {
+                    lista.push({
+                        key: 'fh-' + f.folio,
+                        tipo: 'Honorarios',
+                        folio: f.folio,
+                        abono: Number(f.monto) || 0,
+                        parcialidad: f.parcialidad,
+                        liquidado: f.estatus_honorarios === 'LIQUIDADA',
+                        pendiente: Number(f.saldo_pendiente) || 0
+                    });
+                }
+                if (Number(f.gpc_facturado) > 0) {
+                    lista.push({
+                        key: 'nc-' + f.folio,
+                        tipo: 'Nota de cargo',
+                        folio: f.folio,
+                        abono: Number(f.monto_gpc) || 0,
+                        parcialidad: f.parcialidad_gpc,
+                        liquidado: f.estatus_gpc === 'LIQUIDADA',
+                        pendiente: Number(f.gpc_pendiente) || 0
+                    });
+                }
+            });
+            return lista;
+        },
+
+        // Más de 3 folios: se muestra el resumen y el botón para desplegar
+        hayMuchosFolios() {
+            return this.facturasHonorarios.length > 3;
+        },
+
+        resumenPagos() {
+            return this.documentosPagos.reduce((acc, d) => {
+                acc.abonado += d.abono;
+                if (d.liquidado) {
+                    acc.liquidados++;
+                } else {
+                    acc.pendientes++;
+                    acc.saldoPendiente += d.pendiente;
+                }
+                return acc;
+            }, { abonado: 0, liquidados: 0, pendientes: 0, saldoPendiente: 0 });
+        },
+
         desgloseActivo() {
             if (this.esRegistroIntshipperts) {
                 return [
-                    { label: 'Anticipo', monto: this.item.anticipo },
-                    { label: 'Alman / Flete', monto: this.item.flete }
+                    { label: 'Factura Intshipperts', monto: this.item.flete },
+                    { label: 'ALMAN', monto: this.item.anticipo }
                 ];
             } else if (this.esRegistroTransportactics) {
                 return [

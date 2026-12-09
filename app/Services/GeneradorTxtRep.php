@@ -39,9 +39,6 @@ class GeneradorTxtRep
     /** [encTIPODOC] 9 = Pago del cliente */
     const TIPO_DOCUMENTO_PAGO = '9';
 
-    /** [encDOCUMENTO] Código del concepto del REP en CONTPAQi (mismo formato que SaldarDOCUMENTO del endpoint) */
-    const CONCEPTO_PAGO = '100014.02026';
-
     /** [encSERIE] Serie del REP (en el XML de ejemplo: Serie="CP") */
     const SERIE_PAGO = 'CP';
 
@@ -117,6 +114,38 @@ class GeneradorTxtRep
     /** @var array Datos usados en la última generación (para mostrarlos en el comando) */
     private $resumen = [];
 
+    /** @var array Datos de CONTPAQi de la empresa emisora (config/rep.php → empresas); vacío = InTactics */
+    private $empresa = [];
+
+    /**
+     * Concepto del REP ([encDOCUMENTO]) de InTactics según la sucursal del ingreso o la serie de la factura
+     * (config/rep.php → conceptos_pago y sucursales_rep). "NOGALES IMPO" → 100014.02026.
+     * Regresa '' si no se puede determinar.
+     */
+    public static function conceptoPagoSucursal(?string $sucursal, ?string $serieFactura = null): string
+    {
+        $conceptos  = (array) config('rep.conceptos_pago', []);
+        $sucursales = (array) config('rep.sucursales_rep', []);
+        $sucursal   = strtr(mb_strtoupper((string) $sucursal, 'UTF-8'), ['Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U']);
+
+        // 1. Por la sucursal del ingreso ("NOGALES IMPO", "LAREDO EXPO"…)
+        foreach ($sucursales as $texto => $clave) {
+            if (strlen($texto) > 3 && str_contains($sucursal, $texto) && !empty($conceptos[$clave])) {
+                return (string) $conceptos[$clave];
+            }
+        }
+
+        // 2. Por la serie de la factura (NOG, TIJ, NLD…)
+        $serie = strtoupper(preg_replace('/[^A-Za-z]/', '', (string) $serieFactura));
+        $clave = $sucursales[$serie] ?? $serie;
+        if ($serie !== '' && !empty($conceptos[$clave])) {
+            return (string) $conceptos[$clave];
+        }
+
+        // 3. Respaldo general (vacío por defecto)
+        return (string) config('rep.concepto_pago', '');
+    }
+
     // =====================================================================
     // ARCHIVO COMPLETO
     // =====================================================================
@@ -154,6 +183,38 @@ class GeneradorTxtRep
         $sucursal = (string) $ingreso->sucursal_origen;
         $moneda   = isset($opciones['moneda']) ? (int) $opciones['moneda'] : $this->monedaPorBanco($ingreso->banco_receptor);
 
+        // Empresa emisora: Transportactics e Intshipperts usan sus propios conceptos y series de CONTPAQi
+        $emisora = $this->empresaEmisora($sucursal);
+        $this->empresa = $emisora === 'INTACTICS' ? [] : (array) config('rep.empresas.' . $emisora, []);
+        $this->resumen['emisora'] = $emisora;
+
+        // [SaldarSERIE] por sucursal (Transportactics: NOG, NLD, TIJ, ZLO…)
+        if (!empty($this->empresa['saldar_series']) && is_array($this->empresa['saldar_series'])) {
+            $seriePorSucursal = $this->serieEmpresaPorSucursal($sucursal, $this->empresa['saldar_series']);
+            if ($seriePorSucursal !== '') {
+                $this->empresa['saldar_serie'] = $seriePorSucursal;
+            } else {
+                $this->errores['empresa_saldar_serie'] = "No hay SaldarSERIE de {$emisora} para la sucursal '{$sucursal}' (config/rep.php → empresas.{$emisora}.saldar_series).";
+                return [];
+            }
+        }
+
+        if ($emisora !== 'INTACTICS') {
+            $obligatorios = [
+                'concepto_pago'    => 'concepto del REP (encDOCUMENTO)',
+                'serie_pago'       => 'serie del REP (encSERIE)',
+                'saldar_documento' => 'concepto de la factura a saldar (SaldarDOCUMENTO)',
+            ];
+            foreach ($obligatorios as $clave => $descripcion) {
+                if ($this->valorEmpresa($clave) === '') {
+                    $this->errores['empresa_' . $clave] = "Falta configurar el {$descripcion} de {$emisora} en config/rep.php (empresas.{$emisora}.{$clave}).";
+                }
+            }
+            if ($this->tieneErrores()) {
+                return [];
+            }
+        }
+
         // 1. Datos del cliente desde el endpoint
         $json = $this->obtenerDatosEmpresa($empresaId);
         if ($json === null) {
@@ -183,6 +244,9 @@ class GeneradorTxtRep
 
         $lineas = array_merge($lineas, $this->bloqueEncabezado([
             'perfil'           => $perfil,
+            'sucursal'         => $sucursal,
+            // Serie de la primera factura (ya corregida con la del XML); respaldo para elegir el concepto
+            'serie_factura'    => (string) ($documentos[0]['serie'] ?? ''),
             'moneda'           => $moneda,
             'tipo_cambio'      => $opciones['tipo_cambio'] ?? ($moneda === 1 ? 1 : null),
             'folio_venta'      => (string) $ingreso->id,
@@ -211,6 +275,19 @@ class GeneradorTxtRep
         }
 
         return self::OMITIR_LINEAS_VACIAS ? $this->quitarLineasVacias($lineas) : $lineas;
+    }
+
+    private function serieEmpresaPorSucursal(string $sucursal, array $series): string
+    {
+        $texto = strtr(mb_strtoupper($sucursal, 'UTF-8'), ['Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U']);
+
+        foreach ($series as $ciudad => $serie) {
+            if (str_contains($texto, strtoupper((string) $ciudad))) {
+                return strtoupper(trim((string) $serie));
+            }
+        }
+
+        return '';
     }
 
     // =====================================================================
@@ -248,6 +325,58 @@ class GeneradorTxtRep
         }
 
         return $this->cacheEmpresas[$empresaId] = $json;
+    }
+
+    /**
+     * Busca en la lista del endpoint la sucursal del ingreso, por nombre o por clave (ZLO, NOG, TIJ, ...).
+     */
+    private function buscarSucursalEndpoint(array $lista, string $sucursalUpper)
+    {
+        // Claves y abreviaturas con las que puede venir cada ciudad
+        $alias = [
+            'MANZANILLO' => ['MANZANILLO', 'ZLO', 'MZO', 'MANZ'],
+            'NOGALES'    => ['NOGALES', 'NOG'],
+            'TIJUANA'    => ['TIJUANA', 'TIJ'],
+            'MEXICALI'   => ['MEXICALI', 'MXL'],
+            'LAREDO'     => ['LAREDO', 'NLD', 'LRD', 'NL'],
+            'VERACRUZ'   => ['VERACRUZ', 'VER'],
+            'ALTAMIRA'   => ['ALTAMIRA', 'ALT'],
+            'ENSENADA'   => ['ENSENADA', 'ENS'],
+        ];
+
+        $ciudadIngreso = null;
+        foreach ($alias as $ciudad => $claves) {
+            if (str_contains($sucursalUpper, $ciudad)) {
+                $ciudadIngreso = $ciudad;
+                break;
+            }
+        }
+
+        foreach ($lista as $candidata) {
+            $nombre = $this->normalizar((string) ($candidata['sucursal'] ?? ''));
+            if ($nombre === '') {
+                continue;
+            }
+            $palabras = preg_split('/[^A-Z0-9]+/', $nombre, -1, PREG_SPLIT_NO_EMPTY);
+
+            // 1) Por nombre: alguna palabra del endpoint aparece en la sucursal del ingreso
+            foreach ($palabras as $palabra) {
+                if (strlen($palabra) > 2 && str_contains($sucursalUpper, $palabra)) {
+                    return $candidata;
+                }
+            }
+
+            // 2) Por clave o abreviatura de la ciudad del ingreso
+            if ($ciudadIngreso !== null) {
+                foreach ($palabras as $palabra) {
+                    if (in_array($palabra, $alias[$ciudadIngreso], true)) {
+                        return $candidata;
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -295,19 +424,50 @@ class GeneradorTxtRep
         }
 
         // Sucursal del endpoint que corresponde al ingreso ("Laredo y Reynosa", "Manzanillo y Veracruz", ...)
+        // Se busca primero en las sucursales elegidas (tipo u otra razón social), luego en las de la
+        // razón social principal y al final en las del otro tipo de operación.
+        $otroTipo = $tipo === 'importacion' ? 'exportacion' : 'importacion';
+        $listasSucursales = [
+            'elegida'           => $sucursales,
+            'principal'         => (array) ($datosTipo['sucursales'] ?? []),
+            'otro_tipo'         => (array) ($json['tipos_operacion'][$otroTipo]['sucursales'] ?? []),
+        ];
+
         $sucursalJson = null;
-        foreach ($sucursales as $candidata) {
-            $palabras = preg_split('/\s+/', $this->normalizar((string) ($candidata['sucursal'] ?? '')));
-            foreach ($palabras as $palabra) {
-                if (strlen($palabra) > 2 && str_contains($sucursalUpper, $palabra)) {
-                    $sucursalJson = $candidata;
-                    break 2;
-                }
+        $origenSucursal = null;
+        foreach ($listasSucursales as $origen => $lista) {
+            $sucursalJson = $this->buscarSucursalEndpoint($lista, $sucursalUpper);
+            if ($sucursalJson !== null) {
+                $origenSucursal = $origen;
+                break;
             }
         }
 
+        if ($origenSucursal === 'principal') {
+            $this->advertencias['sucursal'] = 'La otra razón social no tiene la sucursal; se usó el código de la razón social principal.';
+        } elseif ($origenSucursal === 'otro_tipo') {
+            $this->advertencias['sucursal'] = "La sucursal no está en {$tipo}; se usó la configurada en {$otroTipo}.";
+        }
+
         if ($sucursalJson === null) {
-            $this->errores['cteCODIGO'] = "El endpoint del cliente no tiene configurada la sucursal '{$sucursalIngreso}' para {$tipo}.";
+            $disponibles = [];
+            foreach ($listasSucursales as $origen => $lista) {
+                foreach ($lista as $c) {
+                    $disponibles[] = trim((string) ($c['sucursal'] ?? '')) . " ({$origen})";
+                }
+            }
+            $disponibles = array_values(array_unique(array_filter($disponibles)));
+
+            $this->errores['cteCODIGO'] = "El endpoint del cliente no tiene configurada la sucursal '{$sucursalIngreso}' para {$tipo}."
+                . (empty($disponibles) ? ' El endpoint no trae sucursales.' : ' Sucursales en el endpoint: ' . implode(', ', $disponibles) . '.');
+
+            Log::warning('[REP] Sucursal no encontrada en el endpoint', [
+                'empresa_id'  => $json['empresa_id'] ?? null,
+                'sucursal'    => $sucursalIngreso,
+                'tipo'        => $tipo,
+                'otra_razon'  => $razonSocialAlterna,
+                'disponibles' => $disponibles,
+            ]);
             return null;
         }
 
@@ -388,6 +548,14 @@ class GeneradorTxtRep
             'SANTANDER REC VER'       => ['cuenta' => '6551053646',  'alias' => 'SANTANDER RECAUD VERACRUZ'],
             'SANTANDER DLLS NOG 2628' => ['cuenta' => '8250084262',  'alias' => 'SANTANDER DLLS 2628'],
             'SANTANDER DLLS ZLO 6205' => ['cuenta' => '82501136205', 'alias' => 'SANTANDER DLLS ZLO 6205'],
+
+            // Transportactics (catálogo de cuentas de su empresa en CONTPAQi)
+            'BBVA REC TRANSPO 1903'       => ['cuenta' => '0113100790', 'alias' => 'BBVA RECAUDADORA TRANSPORTACTICS 7903'],
+            'SANTANDER REC TRANSPO 1347'  => ['cuenta' => '6550711134', 'alias' => 'SANTANDER RECAUDADORA 1347'],
+            'SANTANDER DLLS TRANSPO 5154' => ['cuenta' => '8250089515', 'alias' => 'SANTANDER DOLARES 5154'],
+
+            // Intshipperts (catálogo de cuentas de su empresa en CONTPAQi)
+            'BBVA REC INTSHIPPERTS 1586'  => ['cuenta' => '0126671586', 'alias' => 'BBVA RECAUDADORA'],
         ];
 
         // Mismo formato que el catálogo: mayúsculas y espacios sencillos ("Santander Rec Zlo " → "SANTANDER REC ZLO")
@@ -478,8 +646,11 @@ class GeneradorTxtRep
         $formaPago  = str_pad($this->soloDigitos((string) ($datos['forma_pago'] ?? '')), 2, '0', STR_PAD_LEFT);
         $banco      = $perfil['banco_ordenante'];
 
-        // CP de expedición: opción > endpoint (por sucursal) > config
+        // CP de expedición: opción > empresa emisora > endpoint (por sucursal) > config
         $lugarExped = $this->soloDigitos((string) ($datos['lugar_expedicion'] ?? ''));
+        if ($lugarExped === '') {
+            $lugarExped = $this->soloDigitos($this->valorEmpresa('lugar_expedicion'));
+        }
         if ($lugarExped === '') {
             $lugarExped = $this->soloDigitos((string) ($perfil['sucursal']['encLUGAREXPED'] ?? ''));
         }
@@ -487,7 +658,11 @@ class GeneradorTxtRep
             $lugarExped = $this->soloDigitos((string) config('rep.lugar_expedicion.' . strtoupper($this->normalizar((string) ($perfil['sucursal']['sucursal'] ?? ''))), ''));
         }
 
-        $conceptoPago = (string) config('rep.concepto_pago', self::CONCEPTO_PAGO);
+        // Transportactics / Intshipperts: el de su empresa; InTactics: el de la sucursal del ingreso
+        $conceptoPago = $this->valorEmpresa(
+            'concepto_pago',
+            self::conceptoPagoSucursal((string) ($datos['sucursal'] ?? ''), (string) ($datos['serie_factura'] ?? ''))
+        );
         $beneficiaria = $this->cuentaBeneficiaria((string) ($datos['banco_receptor'] ?? ''));
         $beneficiaria['origen'] = 'config/rep.php';
 
@@ -501,12 +676,12 @@ class GeneradorTxtRep
                 'origen'    => 'endpoint del cliente',
             ];
         }
-        $seriePago    = (string) config('rep.serie_pago', self::SERIE_PAGO);
+        $seriePago    = $this->valorEmpresa('serie_pago', (string) config('rep.serie_pago', self::SERIE_PAGO));
 
         if ($moneda === 2 && (!is_numeric($tipoCambio) || (float) $tipoCambio <= 1)) {
             $this->errores['encTIPOCAMBIO'] = 'El pago es en dólares y no se indicó un tipo de cambio válido.';
         }
-        $this->requerido('encDOCUMENTO', $conceptoPago, 'Falta el concepto del REP (rep.concepto_pago).');
+        $this->requerido('encDOCUMENTO', $conceptoPago, "No hay concepto de REP para la sucursal '" . ($datos['sucursal'] ?? '') . "' (config/rep.php → conceptos_pago).");
         $this->requerido('encLUGAREXPED', $lugarExped, 'El endpoint del cliente no trae encLUGAREXPED para la sucursal.');
         if ($formaPago === '00') {
             $this->errores['encFORMAPAGO'] = 'Falta la forma de pago (catálogo c_FormaPago del SAT).';
@@ -543,6 +718,8 @@ class GeneradorTxtRep
         }
 
         $this->resumen['encabezado'] = [
+            'concepto_pago'    => $conceptoPago,
+            'serie_pago'       => $seriePago,
             'lugar_expedicion' => $lugarExped,
             // Cuenta del cliente (ordenante)
             'banco'            => $banco ? $banco['banco'] : '',
@@ -680,6 +857,12 @@ class GeneradorTxtRep
      */
     private function conceptoFacturaPorSerie(string $serie, array $perfil): string
     {
+        // Transportactics / Intshipperts: el concepto de su propia empresa en CONTPAQi
+        $conceptoEmpresa = $this->valorEmpresa('saldar_documento');
+        if ($conceptoEmpresa !== '') {
+            return $conceptoEmpresa;
+        }
+
         foreach ((array) $perfil['sucursales'] as $sucursal) {
             if (strtoupper(trim((string) ($sucursal['SaldarSERIE'] ?? ''))) === $serie && $serie !== '') {
                 return trim((string) ($sucursal['SaldarDOCUMENTO'] ?? ''));
@@ -695,13 +878,19 @@ class GeneradorTxtRep
      */
     public function documentosDesdeIngreso(IngresoConciliado $ingreso, array $perfil): array
     {
-        $serie = strtoupper(trim((string) ($perfil['sucursal']['SaldarSERIE'] ?? '')));
+        $serie = $this->valorEmpresa('saldar_serie', strtoupper(trim((string) ($perfil['sucursal']['SaldarSERIE'] ?? ''))));
         $porFolio = [];
         $operacionesPorFolio = [];
+        $soloFactura = $this->empresaEmisora((string) $ingreso->sucursal_origen) === 'INTSHIPPERTS';
 
         $filas = DB::table('ingreso_operacion')->where('ingreso_id', $ingreso->id)->get();
         foreach ($filas as $fila) {
-            $folio   = $this->extraerFolioFactura((string) $fila->referencia);
+            // Primero el folio de la factura guardado en la operación (en Transportactics / Intshipperts
+            // la referencia es el pedimento). Un número de 7 dígitos es un pedimento, no un folio.
+            $folio = ltrim($this->soloDigitos((string) ($fila->folio_factura ?? '')), '0');
+            if ($folio === '' || strlen($folio) === 7) {
+                $folio = $this->extraerFolioFactura((string) $fila->referencia);
+            }
             $importe = round((float) ($fila->monto_cfdi ?? 0), 2);
 
             if ($folio === '' || $importe <= 0) {
@@ -722,6 +911,7 @@ class GeneradorTxtRep
                 return $this->extraerFolioFactura($texto);
             }, explode(',', (string) $ingreso->folio_sc))));
 
+            $importeRespaldo = $soloFactura ? (float) $ingreso->flete : (float) $ingreso->honorarios;
             if (count($folios) === 1 && (float) $ingreso->honorarios > 0) {
                 $porFolio[$folios[0]] = round((float) $ingreso->honorarios, 2);
                 $this->advertencias['saldarIMPORTE'] = 'Sin operaciones con importe: se usaron los honorarios del ingreso para el folio ' . $folios[0] . '.';
@@ -750,6 +940,7 @@ class GeneradorTxtRep
      */
     public function completarUuids(array $documentos, IngresoConciliado $ingreso, array $perfil): array
     {
+        $soloFactura = $this->empresaEmisora((string) $ingreso->sucursal_origen) === 'INTSHIPPERTS';
         $operacionesIngreso = DB::table('ingreso_operacion')
             ->where('ingreso_id', $ingreso->id)
             ->whereNotNull('operacion_id')
@@ -786,7 +977,11 @@ class GeneradorTxtRep
             }
 
             if (!$encontrado) {
-                $this->advertencias["saldarUUID#{$folio}"] = "No se encontró el XML timbrado del folio {$folio} entre los archivos de la operación.";
+                if ($soloFactura) {
+                    $this->errores["saldarIMPORTE#{$folio}"] = "No se encontró el XML de la factura Intshipperts {$folio}; sin él no se puede saber su total.";
+                } else {
+                    $this->advertencias["saldarUUID#{$folio}"] = "No se encontró el XML timbrado del folio {$folio} entre los archivos de la operación.";
+                }
                 continue;
             }
 
@@ -798,6 +993,10 @@ class GeneradorTxtRep
             // La serie real es la del XML (un REP de Nogales puede saldar facturas ZLO)
             if ($encontrado['serie'] !== '') {
                 $documentos[$i]['serie'] = $encontrado['serie'];
+                if ($soloFactura && $encontrado['total'] > 0) {
+                    $documentos[$i]['importe'] = round((float) $encontrado['total'], 2);
+                    continue;
+                }
             }
 
             // En pagos parciales el importe es menor al total; solo se avisa si lo excede
@@ -1055,6 +1254,26 @@ class GeneradorTxtRep
     // =====================================================================
     // AUXILIARES
     // =====================================================================
+
+    /** INTACTICS, TRANSPORTACTICS o INTSHIPPERTS según la sucursal del ingreso */
+    public function empresaEmisora(string $sucursal): string
+    {
+        $s = strtoupper($sucursal);
+        if (str_contains($s, 'TRANSPORTACTIC')) {
+            return 'TRANSPORTACTICS';
+        }
+        if (str_contains($s, 'INTSHIPPERT')) {
+            return 'INTSHIPPERTS';
+        }
+        return 'INTACTICS';
+    }
+
+    /** Valor de config/rep.php → empresas.{emisora}; si está vacío (o es InTactics) regresa $default */
+    private function valorEmpresa(string $clave, string $default = ''): string
+    {
+        $valor = trim((string) ($this->empresa[$clave] ?? ''));
+        return $valor !== '' ? $valor : $default;
+    }
 
     private function linea(string $descriptor, $valor, int $longitudMaxima): string
     {

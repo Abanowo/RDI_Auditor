@@ -14,13 +14,17 @@ class ComplementoPagoMail extends Mailable
     public $datosCorreo;
     public $pdfData;
     public $xmlData;
+    public $nombrePdf;
+    public $nombreXml;
 
-    public function __construct($ingreso, $datosCorreo, $pdfData = null, $xmlData = null)
+    public function __construct($ingreso, $datosCorreo, $pdfData = null, $xmlData = null, $nombrePdf = null, $nombreXml = null)
     {
         $this->ingreso = $ingreso;
         $this->datosCorreo = $datosCorreo;
         $this->pdfData = $pdfData;
         $this->xmlData = $xmlData;
+        $this->nombrePdf = $nombrePdf;
+        $this->nombreXml = $nombreXml;
     }
 
     public function build()
@@ -38,17 +42,36 @@ class ComplementoPagoMail extends Mailable
         $folioStr = $this->datosCorreo['folioDocumento'] ?? 'CFDI';
 
         if ($this->pdfData) {
-            $correo->attachData($this->pdfData, "Complemento_{$folioStr}.pdf", [
+            $correo->attachData($this->pdfData, $this->nombreAdjunto($this->nombrePdf, "Complemento_{$folioStr}", 'pdf'), [
                 'mime' => 'application/pdf',
             ]);
         }
 
         if ($this->xmlData) {
-            $correo->attachData($this->xmlData, "Complemento_{$folioStr}.xml", [
+            $correo->attachData($this->xmlData, $this->nombreAdjunto($this->nombreXml, "Complemento_{$folioStr}", 'xml'), [
                 'mime' => 'application/xml',
             ]);
         }
 
         return $correo;
+    }
+
+    /**
+     * Nombre original con el que se guardó el archivo (sin carpeta); si no hay, el nombre de respaldo.
+     * Se asegura de que termine en la extensión correcta.
+     */
+    private function nombreAdjunto(?string $nombreOriginal, string $respaldo, string $extension): string
+    {
+        $nombre = trim(basename(str_replace('\\', '/', (string) $nombreOriginal)));
+
+        if ($nombre === '') {
+            $nombre = $respaldo;
+        }
+
+        if (strtolower(pathinfo($nombre, PATHINFO_EXTENSION)) !== $extension) {
+            $nombre .= '.' . $extension;
+        }
+
+        return $nombre;
     }
 }
