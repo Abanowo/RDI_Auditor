@@ -18,7 +18,7 @@ return [
     */
     'url_datos_empresa' => env('REP_URL_DATOS_EMPRESA', 'https://sistema.intactics.com/v3/empresas/%d/rep-compaq-momentaneo'),
 
-     /*
+    /*
     | Concepto del REP en CONTPAQi ([encDOCUMENTO]) por sucursal de InTactics:
     | "Pago del Cliente SOL 4.0 <sucursal>". La llave es la abreviatura de la sucursal.
     | Transportactics e Intshipperts usan el de su bloque en 'empresas'.
@@ -77,39 +77,37 @@ return [
     'cuentas_beneficiarias' => [
 
         // ---------------- InTactics SC (INT081028GF0) - Pesos ----------------
-        'BBVA REC NOG 2749'      => ['clave_sat' => '012', 'cuenta' => '0167692749', 'clabe' => '012778001676927496'], // Nogales
-        'BBVA REC LRD 1199'      => ['clave_sat' => '012', 'cuenta' => '0105831199', 'clabe' => '012778001058311992'], // Nuevo Laredo
-        'BBVA REC TIJ 1465'      => ['clave_sat' => '012', 'cuenta' => '0196951465', 'clabe' => '012778001969514655'], // Tijuana
-        'BBVA REC MXL 2461'      => ['clave_sat' => '012', 'cuenta' => '0113642461', 'clabe' => '012778001136424617'], // Mexicali
-        // Santander: cuenta de 11 dígitos (65-50653130-6); se usan los primeros 10, igual que en el REP timbrado (6550996937)
-        'Santander Rec Nog 1306' => ['clave_sat' => '014', 'cuenta' => '6550653130', 'clabe' => '014778655065313065'], // Nogales (la CLABE del documento traía 17 dígitos; se completó con el 0 inicial)
-        'Santander Rec Zlo'      => ['clave_sat' => '014', 'cuenta' => '6550996937', 'clabe' => '014778655099693780'], // Manzanillo 65-50996937-8
+        // 'alias' = nombre de la cuenta tal como está en el catálogo de cuentas de CONTPAQi ([encBANCOALIAS])
+        'BBVA REC NOG 2749'      => ['clave_sat' => '012', 'cuenta' => '0167692749', 'clabe' => '012778001676927496', 'alias' => 'BANCOMER RECEPTORA 2749'],           // Nogales
+        'BBVA REC LRD 1199'      => ['clave_sat' => '012', 'cuenta' => '0105831199', 'clabe' => '012778001058311992', 'alias' => 'BBVA RECEPTORA NUEVO LAREDO 1199'],  // Nuevo Laredo
+        'BBVA REC TIJ 1465'      => ['clave_sat' => '012', 'cuenta' => '0196951465', 'clabe' => '012778001969514655', 'alias' => 'BBVA RECAUDADORA TIJUANA'],          // Tijuana
+        'BBVA REC MXL 2461'      => ['clave_sat' => '012', 'cuenta' => '0113642461', 'clabe' => '012778001136424617', 'alias' => 'BBVA RECEPTORA MEXICALI 2461'],      // Mexicali
+        // Santander: cuenta de 11 dígitos (65-50653130-6); se usan los primeros 10, igual que en el REP timbrado
+        'Santander Rec Nog 1306' => ['clave_sat' => '014', 'cuenta' => '6550653130', 'clabe' => '014778655065313065', 'alias' => ''],                                  // Nogales (falta el alias de CONTPAQi)
+        'Santander Rec Zlo'      => ['clave_sat' => '014', 'cuenta' => '6550996937', 'clabe' => '014778655099693780', 'alias' => 'SANTANDER RECAUD ZLO'],              // Manzanillo 65-50996937-8
+        'Santander Rec Ver'      => ['clave_sat' => '014', 'cuenta' => '6551053646', 'clabe' => '', 'alias' => 'SANTANDER RECAUD VERACRUZ'],                          // Veracruz
 
         // Sin datos en los documentos recibidos (capturar cuando se tengan)
-        'BBVA REC ZLO 9378'      => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => ''],
-        'BBVA REC VER 6464'      => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => ''],
-        'BBVA REC REY 3802'      => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => ''],
-        'Santander Rec Ver'      => ['clave_sat' => '014', 'cuenta' => '', 'clabe' => ''],
-        'BBVA REC ALT'           => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => ''],
-        'BBVA REC ENS'           => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => ''],
+        'BBVA REC ZLO 9378'      => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => '', 'alias' => ''],
+        'BBVA REC VER 6464'      => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => '', 'alias' => ''],
+        'BBVA REC REY 3802'      => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => '', 'alias' => ''],
+        'BBVA REC ALT'           => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => '', 'alias' => ''],
+        'BBVA REC ENS'           => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => '', 'alias' => ''],
 
         // ---------------- InTactics SC - Dólares ----------------
-        'Santander DLLS Nog 2628' => ['clave_sat' => '014', 'cuenta' => '8250084262', 'clabe' => '014778825008426286'], // Nogales 82500842628
-        'Santander Dlls ZLO 6205' => ['clave_sat' => '014', 'cuenta' => '8250113620', 'clabe' => '014778825011362052'], // Manzanillo 82-50113620-5
+        'Santander DLLS Nog 2628' => ['clave_sat' => '014', 'cuenta' => '8250084262', 'clabe' => '014778825008426286', 'alias' => 'SANTANDER DLLS 2628'],         // Nogales 82500842628
+        'Santander Dlls ZLO 6205' => ['clave_sat' => '014', 'cuenta' => '8250113620', 'clabe' => '014778825011362052', 'alias' => 'SANTANDER DLLS ZLO 6205'],     // Manzanillo 82-50113620-5
 
         // ---------------- Intshipperts (INT2512223A1) ----------------
-        // Cuenta y alias tal como están en el catálogo de cuentas de CONTPAQi de Intshipperts
         'BBVA Rec Intshipperts 1586' => ['clave_sat' => '012', 'cuenta' => '0126671586', 'clabe' => '012778001266715869', 'alias' => 'BBVA RECAUDADORA'],
         // Otra cuenta de Intshipperts en CONTPAQi (no es banco receptor de ingresos):
         //   0126672108 / CLABE 012778001266721086 → alias "BBVA IMPUESTOS"
-        // En los estados de cuenta también aparece 0127029152 / CLABE 012778001270291528 (no está en CONTPAQi)
 
         // ---------------- Transportactics (TRA180712V36) ----------------
-        // Cuenta y alias tal como están en el catálogo de cuentas de CONTPAQi de Transportactics.
-        // La terminación correcta de la BBVA es 7903 (CLABE ...007903); en el catálogo de bancos receptores dice 1903.
+        // En el catálogo de bancos receptores dice 1903; la terminación correcta de la BBVA es 7903 (CLABE ...007903)
         'BBVA Rec Transpo 1903'       => ['clave_sat' => '012', 'cuenta' => '0113100790', 'clabe' => '012778001131007903', 'alias' => 'BBVA RECAUDADORA TRANSPORTACTICS 7903'],
-        'Santander Rec Transpo 1347'  => ['clave_sat' => '014', 'cuenta' => '6550711134', 'clabe' => '', 'alias' => 'SANTANDER RECAUDADORA 1347'], // 65-50711134-7 (Cuenta tradicional)
-        'Santander DLLS Transpo 5154' => ['clave_sat' => '014', 'cuenta' => '8250089515', 'clabe' => '', 'alias' => 'SANTANDER DOLARES 5154'],     // 82-50089515-4 (Cuenta dólares morales)
+        'Santander Rec Transpo 1347'  => ['clave_sat' => '014', 'cuenta' => '6550711134', 'clabe' => '', 'alias' => 'SANTANDER RECAUDADORA 1347'],  // 65-50711134-7
+        'Santander DLLS Transpo 5154' => ['clave_sat' => '014', 'cuenta' => '8250089515', 'clabe' => '', 'alias' => 'SANTANDER DOLARES 5154'],      // 82-50089515-4
     ],
 
     /*

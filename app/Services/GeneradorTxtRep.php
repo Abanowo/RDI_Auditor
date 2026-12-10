@@ -666,15 +666,8 @@ class GeneradorTxtRep
         $beneficiaria = $this->cuentaBeneficiaria((string) ($datos['banco_receptor'] ?? ''));
         $beneficiaria['origen'] = 'config/rep.php';
 
-        // Si no hay cuenta capturada en config/rep.php, se usa la cuenta bancaria del endpoint del cliente
-        if ($beneficiaria['cuenta'] === '' && $banco) {
-            $beneficiaria = [
-                'alias'     => $this->mayus($banco['banco']),
-                'cuenta'    => $banco['cuenta'],
-                'clabe'     => $banco['clabe'],
-                'clave_sat' => $banco['clave_sat'],
-                'origen'    => 'endpoint del cliente',
-            ];
+        if ($beneficiaria['cuenta'] === '') {
+            $this->advertencias['encBANCOCUENTA'] = "El banco receptor '" . ($datos['banco_receptor'] ?? '') . "' no tiene cuenta capturada en config/rep.php → cuentas_beneficiarias.";
         }
         $seriePago    = $this->valorEmpresa('serie_pago', (string) config('rep.serie_pago', self::SERIE_PAGO));
 
@@ -737,9 +730,11 @@ class GeneradorTxtRep
         return $lineas;
     }
 
-    /**
-     * Cuenta de la empresa donde se recibió el pago, según el banco receptor del ingreso
-     * (config/rep.php → cuentas_beneficiarias). La clave SAT se deduce del nombre si no se configura.
+        /**
+     * Cuenta de la empresa donde se recibió el pago, según el banco receptor del ingreso.
+     * Cuenta, CLABE y clave SAT: config/rep.php → cuentas_beneficiarias.
+     * Alias ([encBANCOALIAS]): el de CONTPAQi. Primero config/rep.php; si está vacío, el catálogo
+     * de bancoContpaqi(). Nunca el texto del select del frontend.
      */
     private function cuentaBeneficiaria(string $bancoReceptor): array
     {
@@ -753,15 +748,29 @@ class GeneradorTxtRep
             }
         }
 
+        $catalogo = $this->bancoContpaqi($bancoReceptor) ?? [];
+
         $cuenta = $this->soloDigitos((string) ($datos['cuenta'] ?? ''));
-        $clabe  = $this->soloDigitos((string) ($datos['clabe'] ?? ''));
+        if ($cuenta === '') {
+            $cuenta = $this->soloDigitos((string) ($catalogo['cuenta'] ?? ''));
+        }
+
+        $clabe    = $this->soloDigitos((string) ($datos['clabe'] ?? ''));
         $claveSat = $this->soloDigitos((string) ($datos['clave_sat'] ?? ''));
         if ($claveSat === '') {
             $claveSat = strlen($clabe) === 18 ? substr($clabe, 0, 3) : $this->claveBancoPorNombre($bancoReceptor);
         }
 
+        $alias = trim((string) ($datos['alias'] ?? ''));
+        if ($alias === '') {
+            $alias = trim((string) ($catalogo['alias'] ?? ''));
+        }
+        if ($alias === '') {
+            $this->errores['encBANCOALIAS'] = "No hay alias de CONTPAQi para el banco '{$bancoReceptor}' (config/rep.php → cuentas_beneficiarias → alias).";
+        }
+
         return [
-            'alias'     => trim((string) ($datos['alias'] ?? $bancoReceptor)),
+            'alias'     => $alias,
             'cuenta'    => $cuenta,
             'clabe'     => strlen($clabe) === 18 ? $clabe : '',
             'clave_sat' => $claveSat,
