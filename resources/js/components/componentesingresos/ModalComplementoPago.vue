@@ -214,21 +214,21 @@
       <div
         class="bg-gray-100 px-8 py-5 flex flex-col md:flex-row md:items-center justify-between gap-4 border-t shrink-0">
         <p class="text-base text-gray-500">
-          Coloca el archivo descargado en la carpeta de datos recibidos de SyncCOM.
+          El complemento se guarda en el servidor y queda ligado al ingreso.
         </p>
         <div class="flex justify-end gap-4">
           <button type="button" @click="cerrar"
             class="px-6 py-4 bg-gray-300 text-gray-800 rounded-lg hover:bg-gray-400 font-bold transition-colors text-xl shadow-sm">
             Cancelar
           </button>
-          <button type="button" @click="descargarTxt" :disabled="!puedeDescargar"
+          <button type="button" @click="guardarTxt" :disabled="!puedeGuardar"
             class="px-6 py-4 rounded-lg font-bold transition-colors flex items-center gap-2 text-xl shadow-sm text-white disabled:bg-gray-400 disabled:cursor-not-allowed"
-            :class="puedeDescargar ? 'bg-indigo-600 hover:bg-indigo-700' : ''">
+            :class="puedeGuardar ? 'bg-indigo-600 hover:bg-indigo-700' : ''">
             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"></path>
             </svg>
-            {{ descargando ? 'Generando...' : 'Descargar TXT' }}
+            {{ guardando ? 'Generando...' : 'Generar complemento' }}
           </button>
         </div>
       </div>
@@ -261,7 +261,7 @@ export default {
     return {
       buscandoTC: false,
       cargandoVista: false,
-      descargando: false,
+      guardando: false,
       errorVista: '',
       faltantes: {},
       advertencias: {},
@@ -321,10 +321,10 @@ export default {
     diferencia() {
       return Math.round((this.deposito - this.totalSaldar) * 100) / 100;
     },
-    puedeDescargar() {
+    puedeGuardar() {
       return !this.esPUE
         && !this.cargandoVista
-        && !this.descargando
+        && !this.guardando
         && !this.buscandoTC
         && !this.errorVista
         && this.documentos.length > 0;
@@ -416,34 +416,24 @@ export default {
       }
     },
 
-    async descargarTxt() {
-      if (!this.puedeDescargar) {
+    async guardarTxt() {
+      if (!this.puedeGuardar) {
         return;
       }
 
-      this.descargando = true;
+      this.guardando = true;
       try {
-        const archivo = await axios.get(`/ingresos-conciliados/${this.ingreso.id}/txt-rep`, {
-          params: this.parametros(),
-          responseType: 'blob'
+        // Sin responseType 'blob': el backend responde JSON y guarda el archivo en el servidor
+        const response = await axios.get(`/ingresos-conciliados/${this.ingreso.id}/txt-rep`, {
+          params: this.parametros()
         });
 
-        const disposicion = archivo.headers['content-disposition'] || '';
-        const coincidencia = disposicion.match(/filename="?([^"]+)"?/);
-        const nombreArchivo = coincidencia ? coincidencia[1] : `REP_${this.ingreso.id}.txt`;
-
-        const url = window.URL.createObjectURL(archivo.data);
-        const enlace = document.createElement('a');
-        enlace.href = url;
-        enlace.download = nombreArchivo;
-        document.body.appendChild(enlace);
-        enlace.click();
-        document.body.removeChild(enlace);
-        window.URL.revokeObjectURL(url);
+        const datos = response.data || {};
+        const nombreArchivo = datos.nombre_txt || `REP_${this.ingreso.id}.txt`;
 
         Swal.fire({
-          title: 'REP generado',
-          text: `Se descargó ${nombreArchivo}.`,
+          title: 'REP guardado',
+          text: `Se generó y guardó ${nombreArchivo}.`,
           icon: 'success',
           toast: true,
           position: 'top-end',
@@ -454,19 +444,12 @@ export default {
         this.$emit('generado', nombreArchivo);
         this.cerrar();
       } catch (error) {
-        // Con responseType 'blob' el error llega como Blob
-        let datos = error.response ? error.response.data : null;
-        if (datos instanceof Blob) {
-          try {
-            datos = JSON.parse(await datos.text());
-          } catch (e) {
-            datos = null;
-          }
-        }
+        const datos = error.response ? error.response.data : null;
         this.errorVista = (datos && datos.error) ? datos.error : 'No se pudo generar el TXT.';
         this.faltantes = (datos && datos.faltantes) ? datos.faltantes : {};
+        this.advertencias = (datos && datos.advertencias) ? datos.advertencias : this.advertencias;
       } finally {
-        this.descargando = false;
+        this.guardando = false;
       }
     },
 

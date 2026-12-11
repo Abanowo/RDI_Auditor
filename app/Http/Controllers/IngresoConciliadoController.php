@@ -4648,7 +4648,7 @@ class IngresoConciliadoController extends Controller
             ]);
         }
 
-        // Descarga
+        // Guardado del TXT
         $ansi = $request->boolean('ansi', true);
         $contenido = $generador->construirTexto($lineas, $ansi);
 
@@ -4672,16 +4672,15 @@ class IngresoConciliadoController extends Controller
 
         $nombreArchivo = 'REP_' . $serie . ($folios->isNotEmpty() ? $folios->implode('-') : 'SINFOLIO') . '_' . $ingreso->id . '.txt';
 
-        // Carpeta por ingreso: el REP de cada parcialidad de la misma factura lleva el mismo nombre,
-        // así no se sobrescriben entre sí. Si se vuelve a generar el del mismo ingreso, se reemplaza.
+        // Archivo en la raíz del disco. El id del ingreso en el nombre evita que se sobrescriban
+        // los REP de distintas parcialidades de la misma factura. Si se vuelve a generar el del mismo ingreso, se reemplaza.
         $rutaTxt = $nombreArchivo;
 
         /** @var \Illuminate\Filesystem\FilesystemAdapter $discoPersonalizado */
         $discoPersonalizado = Storage::disk('storageOldProyect');
         $discoPersonalizado->put($rutaTxt, $contenido);
 
-        // Registrar el TXT ligado al ingreso:
-        // si el ingreso ya tiene complemento, se le agrega el TXT; si no, se crea el registro solo con el ingreso y el TXT
+        // Registrar el TXT ligado al ingreso
         $datosTxt = [
             'ruta_txt'   => $rutaTxt,
             'nombre_txt' => $nombreArchivo,
@@ -4716,10 +4715,22 @@ class IngresoConciliadoController extends Controller
             'usuario'        => optional(auth()->user())->email,
         ]);
 
-        return response($contenido, 200, [
-            'Content-Type'                  => 'text/plain; charset=' . ($ansi ? 'windows-1252' : 'utf-8'),
-            'Content-Disposition'           => 'attachment; filename="' . $nombreArchivo . '"',
-            'Access-Control-Expose-Headers' => 'Content-Disposition',
+        // Solo con ?descargar=1 se manda el archivo al navegador
+        if ($request->boolean('descargar')) {
+            return response($contenido, 200, [
+                'Content-Type'                  => 'text/plain; charset=' . ($ansi ? 'windows-1252' : 'utf-8'),
+                'Content-Disposition'           => 'attachment; filename="' . $nombreArchivo . '"',
+                'Access-Control-Expose-Headers' => 'Content-Disposition',
+            ]);
+        }
+
+        return response()->json([
+            'success'        => true,
+            'message'        => "Complemento generado y guardado: {$nombreArchivo}",
+            'complemento_id' => $complementoId,
+            'nombre_txt'     => $guardado->nombre_txt ?? $nombreArchivo,
+            'ruta_txt'       => $guardado->ruta_txt ?? $rutaTxt,
+            'advertencias'   => $generador->advertencias(),
         ]);
     }
 
