@@ -63,7 +63,7 @@ class IngresoConciliadoController extends Controller
             'Santander Rec Nog 1306',
             'Santander Rec Zlo ',
             'Santander Rec Ver',
-            'Santander DLLS Nog 2628',
+            'Santander DLLS 2628',
             'Santander Dlls ZLO 6205',
             'BBVA Rec Transpo 1903',
             'BBVA Rec Intshipperts 1586',

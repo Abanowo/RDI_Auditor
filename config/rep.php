@@ -83,9 +83,13 @@ return [
         'BBVA REC TIJ 1465'      => ['clave_sat' => '012', 'cuenta' => '0196951465', 'clabe' => '012778001969514655', 'alias' => 'BBVA RECAUDADORA TIJUANA'],          // Tijuana
         'BBVA REC MXL 2461'      => ['clave_sat' => '012', 'cuenta' => '0113642461', 'clabe' => '012778001136424617', 'alias' => 'BBVA RECEPTORA MEXICALI 2461'],      // Mexicali
         // Santander: cuenta de 11 dígitos (65-50653130-6); se usan los primeros 10, igual que en el REP timbrado
-        'Santander Rec Nog 1306' => ['clave_sat' => '014', 'cuenta' => '6550653130', 'clabe' => '014778655065313065', 'alias' => ''],                                  // Nogales (falta el alias de CONTPAQi)
+        'Santander Rec Nog 1306' => ['clave_sat' => '014', 'cuenta' => '6550653130', 'clabe' => '014778655065313065', 'alias' => 'SANTANDER RECAUDADORA.'],            // Nogales (el alias en CONTPAQi lleva el punto final)
         'Santander Rec Zlo'      => ['clave_sat' => '014', 'cuenta' => '6550996937', 'clabe' => '014778655099693780', 'alias' => 'SANTANDER RECAUD ZLO'],              // Manzanillo 65-50996937-8
         'Santander Rec Ver'      => ['clave_sat' => '014', 'cuenta' => '6551053646', 'clabe' => '', 'alias' => 'SANTANDER RECAUD VERACRUZ'],                          // Veracruz
+
+        // Cuentas de impuestos (en CONTPAQi). La llave debe ser igual al nombre del banco en el select del frontend.
+        'Santander Imp Reynosa'  => ['clave_sat' => '014', 'cuenta' => '65510473802', 'clabe' => '', 'alias' => 'SANTANDER IMP REYNOSA'],
+        'Santander Imp Ver 9474' => ['clave_sat' => '014', 'cuenta' => '65510539474', 'clabe' => '', 'alias' => 'SANTANDER IMPUESTOS VERACRUZ 9474'],
 
         // Sin datos en los documentos recibidos (capturar cuando se tengan)
         'BBVA REC ZLO 9378'      => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => '', 'alias' => ''],
@@ -95,6 +99,8 @@ return [
         'BBVA REC ENS'           => ['clave_sat' => '012', 'cuenta' => '', 'clabe' => '', 'alias' => ''],
 
         // ---------------- InTactics SC - Dólares ----------------
+        // Las mismas cuentas para todas las sucursales de InTactics (el REP toma la que diga el banco receptor del ingreso)
+        'Santander DLLS 2628'     => ['clave_sat' => '014', 'cuenta' => '8250084262', 'clabe' => '014778825008426286', 'alias' => 'SANTANDER DLLS 2628'],
         'Santander DLLS Nog 2628' => ['clave_sat' => '014', 'cuenta' => '8250084262', 'clabe' => '014778825008426286', 'alias' => 'SANTANDER DLLS 2628'],         // Nogales 82500842628
         'Santander Dlls ZLO 6205' => ['clave_sat' => '014', 'cuenta' => '8250113620', 'clabe' => '014778825011362052', 'alias' => 'SANTANDER DLLS ZLO 6205'],     // Manzanillo 82-50113620-5
 

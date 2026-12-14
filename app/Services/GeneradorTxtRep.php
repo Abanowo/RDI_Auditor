@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Log;
  *
  * Secciones del archivo, en el orden del layout:
  *   1. CLIENTE (renglones 1 al 31)            → endpoint /v3/empresas/{id}/rep-compaq-momentaneo
+ *                                                (la razón social a la que se emitió la factura, según su XML)
  *   2. ENCABEZADO del documento (34 al 59)    → ingreso + endpoint (lugar de expedición, cuenta ordenante)
  *   3. PAGO (60 al 63)                        → ingreso
  *   4. DOCUMENTOS A SALDAR (64 al 67)         → ingreso_operacion + XML de cada factura (UUID, serie)
@@ -233,6 +234,14 @@ class GeneradorTxtRep
 
         if (!empty($documentos)) {
             $documentos = $this->completarUuids($documentos, $ingreso, $perfil);
+        }
+
+        // 2b. Si la factura se emitió a otra razón social, el REP va a nombre del receptor del XML
+        if (!empty($documentos)) {
+            $perfil = $this->perfilSegunReceptor($perfil, $json, $documentos, $sucursal);
+            if ($perfil === null) {
+                return [];
+            }
         }
 
         // 3. Armar las secciones
@@ -546,6 +555,7 @@ class GeneradorTxtRep
             'BBVA REC MXL 2461'       => ['cuenta' => '0113642461',  'alias' => 'BBVA RECEPTORA MEXICALI 2461'],
             'SANTANDER REC ZLO'       => ['cuenta' => '6550996937',  'alias' => 'SANTANDER RECAUD ZLO'],
             'SANTANDER REC VER'       => ['cuenta' => '6551053646',  'alias' => 'SANTANDER RECAUD VERACRUZ'],
+            'SANTANDER DLLS 2628'     => ['cuenta' => '8250084262',  'alias' => 'SANTANDER DLLS 2628'],
             'SANTANDER DLLS NOG 2628' => ['cuenta' => '8250084262',  'alias' => 'SANTANDER DLLS 2628'],
             'SANTANDER DLLS ZLO 6205' => ['cuenta' => '82501136205', 'alias' => 'SANTANDER DLLS ZLO 6205'],
 
@@ -921,9 +931,9 @@ class GeneradorTxtRep
             }, explode(',', (string) $ingreso->folio_sc))));
 
             $importeRespaldo = $soloFactura ? (float) $ingreso->flete : (float) $ingreso->honorarios;
-            if (count($folios) === 1 && (float) $ingreso->honorarios > 0) {
-                $porFolio[$folios[0]] = round((float) $ingreso->honorarios, 2);
-                $this->advertencias['saldarIMPORTE'] = 'Sin operaciones con importe: se usaron los honorarios del ingreso para el folio ' . $folios[0] . '.';
+            if (count($folios) === 1 && $importeRespaldo > 0) {
+                $porFolio[$folios[0]] = round($importeRespaldo, 2);
+                $this->advertencias['saldarIMPORTE'] = 'Sin operaciones con importe: se usó ' . ($soloFactura ? 'el total de la factura' : 'los honorarios del ingreso') . ' para el folio ' . $folios[0] . '.';
             }
         }
 
@@ -995,6 +1005,12 @@ class GeneradorTxtRep
             }
 
             $documentos[$i]['uuid'] = $encontrado['uuid'];
+            $documentos[$i]['receptor'] = [
+                'rfc'     => $encontrado['receptor_rfc'] ?? '',
+                'nombre'  => $encontrado['receptor_nombre'] ?? '',
+                'cp'      => $encontrado['receptor_cp'] ?? '',
+                'regimen' => $encontrado['receptor_regimen'] ?? '',
+            ];
             if ($encontrado['folio_numero'] !== '') {
                 $documentos[$i]['folio'] = $encontrado['folio_numero'];
             }
@@ -1112,7 +1128,7 @@ class GeneradorTxtRep
     }
 
     /**
-     * Descarga un XML (con respaldo en el CDN) y extrae UUID, tipo, folio, serie, total y lugar de expedición.
+     * Descarga un XML (con respaldo en el CDN) y extrae UUID, tipo, folio, serie, total, lugar de expedición y receptor.
      */
     private function leerXmlFactura(string $url)
     {
@@ -1148,7 +1164,10 @@ class GeneradorTxtRep
             return preg_match('/\s' . $nombre . '\s*=\s*["\']([^"\']*)["\']/', $atributos, $m) ? trim($m[1]) : '';
         };
 
-        $datos = ['uuid' => $uuid, 'tipo' => '', 'folio' => '', 'folio_numero' => '', 'serie' => '', 'total' => 0.0, 'lugar_expedicion' => ''];
+        $datos = [
+            'uuid' => $uuid, 'tipo' => '', 'folio' => '', 'folio_numero' => '', 'serie' => '', 'total' => 0.0, 'lugar_expedicion' => '',
+            'receptor_rfc' => '', 'receptor_nombre' => '', 'receptor_cp' => '', 'receptor_regimen' => '',
+        ];
 
         if (preg_match('/<(?:\w+:)?Comprobante\b([^>]*)>/s', $xml, $mComp)) {
             $attrs = $mComp[1];
@@ -1163,6 +1182,15 @@ class GeneradorTxtRep
             $datos['serie'] = strtoupper($atributo('Serie', $attrs));
             $datos['total'] = (float) str_replace(',', '', $atributo('Total', $attrs));
             $datos['lugar_expedicion'] = $this->soloDigitos($atributo('LugarExpedicion', $attrs));
+        }
+
+        // Receptor: a quién se emitió la factura (puede ser otra razón social del cliente)
+        if (preg_match('/<(?:\w+:)?Receptor\b([^>]*)\/?>/s', $xml, $mRec)) {
+            $attrsRec = $mRec[1];
+            $datos['receptor_rfc']     = $this->soloRfc($atributo('Rfc', $attrsRec));
+            $datos['receptor_nombre']  = html_entity_decode($atributo('Nombre', $attrsRec), ENT_QUOTES | ENT_XML1, 'UTF-8');
+            $datos['receptor_cp']      = $this->soloDigitos($atributo('DomicilioFiscalReceptor', $attrsRec));
+            $datos['receptor_regimen'] = $this->soloDigitos($atributo('RegimenFiscalReceptor', $attrsRec));
         }
 
         return $this->cacheXml[$url] = $datos;
@@ -1198,6 +1226,158 @@ class GeneradorTxtRep
             }
         }
         return '';
+    }
+
+    // =====================================================================
+    // FACTURA A OTRA RAZÓN SOCIAL: EL REP VA A NOMBRE DEL RECEPTOR DEL XML
+    // =====================================================================
+
+    /**
+     * Si la factura se emitió a una razón social distinta a la del perfil, cambia el perfil
+     * (datos fiscales y cteCodigo) por el de esa razón social, buscándola en el endpoint:
+     * primero la razón social principal y luego "otras_razones_sociales".
+     * Regresa null (con error) si no se puede identificar.
+     */
+    private function perfilSegunReceptor(array $perfil, array $json, array $documentos, string $sucursalIngreso): ?array
+    {
+        // Receptor de cada factura (lo llena completarUuids desde el XML)
+        $receptores = [];
+        foreach ($documentos as $documento) {
+            $receptor = $documento['receptor'] ?? null;
+            if (!is_array($receptor) || ($receptor['rfc'] === '' && $receptor['nombre'] === '')) {
+                continue;
+            }
+            $receptores[$this->llaveReceptor($receptor)] = $receptor;
+        }
+
+        // Sin XML no hay con qué comparar: se queda el perfil del endpoint
+        if (empty($receptores)) {
+            return $perfil;
+        }
+
+        if (count($receptores) > 1) {
+            $nombres = array_map(function ($r) {
+                return trim($r['nombre'] . ' (' . $r['rfc'] . ')');
+            }, array_values($receptores));
+            $this->errores['cteRFC'] = 'Las facturas del REP se emitieron a razones sociales distintas: ' . implode(', ', $nombres)
+                . '. Genera un REP por cada razón social.';
+            return null;
+        }
+
+        $receptor = reset($receptores);
+
+        // La factura está a nombre de la razón social que ya trae el perfil
+        if ($this->esMismoReceptor($receptor, (array) ($perfil['campos'] ?? []))) {
+            return $perfil;
+        }
+
+        // Razón social principal y otras razones sociales del endpoint
+        $candidatos = [[
+            'id'         => null,
+            'campos'     => (array) ($json['campos'] ?? []),
+            'sucursales' => (array) ($perfil['datos_tipo']['sucursales'] ?? []),
+        ]];
+        foreach ((array) ($json['otras_razones_sociales'] ?? []) as $otra) {
+            $candidatos[] = [
+                'id'         => $otra['id'] ?? null,
+                'campos'     => (array) ($otra['campos'] ?? []),
+                'sucursales' => (array) ($otra['sucursales'] ?? []),
+            ];
+        }
+
+        foreach ($candidatos as $candidato) {
+            if (!$this->esMismoReceptor($receptor, $candidato['campos'])) {
+                continue;
+            }
+
+            // cteCodigo de CONTPAQi de esa razón social para la sucursal del ingreso
+            $sucursalJson = !empty($candidato['sucursales'])
+                ? $this->buscarSucursalEndpoint($candidato['sucursales'], $this->normalizar($sucursalIngreso))
+                : null;
+
+            if ($sucursalJson === null || trim((string) ($sucursalJson['cteCodigo'] ?? '')) === '') {
+                $this->errores['cteCODIGO'] = "La factura se emitió a {$receptor['nombre']} ({$receptor['rfc']}), "
+                    . "pero esa razón social no tiene código de CONTPAQi (cteCodigo) para la sucursal '{$sucursalIngreso}' en el endpoint del cliente.";
+                return null;
+            }
+
+            $perfil['campos'] = $candidato['campos'];
+            $perfil['sucursal'] = $sucursalJson;
+            $perfil['sucursales'] = $candidato['sucursales'];
+            $perfil['razon_social_alterna'] = $candidato['id'];
+
+            $this->advertencias['razon_social'] = "La factura está a nombre de {$receptor['nombre']} ({$receptor['rfc']}); el REP se generó a esa razón social.";
+
+            $this->resumen['perfil'] = array_merge((array) ($this->resumen['perfil'] ?? []), [
+                'razon_social' => $candidato['campos']['cteRAZONSOCIAL'] ?? $receptor['nombre'],
+                'rfc'          => $candidato['campos']['cteRFC'] ?? $receptor['rfc'],
+                'sucursal'     => $sucursalJson['sucursal'] ?? '',
+                'cte_codigo'   => $sucursalJson['cteCodigo'] ?? '',
+                'otra_razon'   => $candidato['id'],
+            ]);
+
+            Log::info('[REP] Perfil cambiado al receptor de la factura', [
+                'empresa_id' => $perfil['empresa_id'] ?? null,
+                'receptor'   => $receptor,
+                'cte_codigo' => $sucursalJson['cteCodigo'] ?? null,
+            ]);
+
+            return $perfil;
+        }
+
+        $this->errores['cteRFC'] = "La factura se emitió a {$receptor['nombre']} ({$receptor['rfc']}), que no está registrada como razón social del cliente "
+            . "en el endpoint. Agrégala en \"otras razones sociales\" con sus datos fiscales y su código de CONTPAQi.";
+
+        Log::warning('[REP] Receptor de la factura no encontrado en el endpoint', [
+            'empresa_id' => $perfil['empresa_id'] ?? null,
+            'receptor'   => $receptor,
+            'rfc_perfil' => $perfil['campos']['cteRFC'] ?? null,
+        ]);
+
+        return null;
+    }
+
+    /** RFC genérico (extranjero o público en general): se compara por nombre */
+    private function esRfcGenerico(string $rfc): bool
+    {
+        return in_array($rfc, ['XEXX010101000', 'XAXX010101000'], true);
+    }
+
+    private function llaveReceptor(array $receptor): string
+    {
+        $rfc = $this->soloRfc((string) ($receptor['rfc'] ?? ''));
+        return ($rfc === '' || $this->esRfcGenerico($rfc))
+            ? 'N:' . $this->nombreFiscalNormalizado((string) ($receptor['nombre'] ?? ''))
+            : 'R:' . $rfc;
+    }
+
+    /** ¿Los datos fiscales del endpoint corresponden al receptor del XML? */
+    private function esMismoReceptor(array $receptor, array $campos): bool
+    {
+        $rfcXml = $this->soloRfc((string) ($receptor['rfc'] ?? ''));
+        $rfcCampos = $this->soloRfc((string) ($campos['cteRFC'] ?? ''));
+
+        if ($rfcXml !== '' && !$this->esRfcGenerico($rfcXml)) {
+            return $rfcXml === $rfcCampos;
+        }
+
+        // RFC genérico: mismo RFC y mismo nombre
+        if ($rfcCampos !== '' && $rfcCampos !== $rfcXml) {
+            return false;
+        }
+        $nombreXml = $this->nombreFiscalNormalizado((string) ($receptor['nombre'] ?? ''));
+        $nombreCampos = $this->nombreFiscalNormalizado((string) ($campos['cteRAZONSOCIAL'] ?? ''));
+        return $nombreXml !== '' && $nombreXml === $nombreCampos;
+    }
+
+    /** Nombre sin acentos, signos ni régimen societario ("Fine Mexican Food Products, Inc." → "FINE MEXICAN FOOD PRODUCTS") */
+    private function nombreFiscalNormalizado(string $nombre): string
+    {
+        $nombre = $this->normalizar($nombre);
+        $nombre = preg_replace('/[^A-Z0-9 ]/', ' ', $nombre);
+        $nombre = preg_replace('/\s+/', ' ', $nombre);
+        $nombre = preg_replace('/\b(S ?A ?P ?I|S ?A|S ?C|S ?DE ?R ?L|DE ?C ?V|DE|R ?L|C ?V|LLC|INC|CORP|CO|LTD|LIMITED|LP)\b/', ' ', $nombre);
+        return trim(preg_replace('/\s+/', ' ', $nombre));
     }
 
     // =====================================================================
