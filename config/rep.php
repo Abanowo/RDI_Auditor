@@ -140,7 +140,7 @@ return [
         'TRANSPORTACTICS' => [
             // 1041 Pago del cliente SOL 40
             'concepto_pago'    => env('REP_TRANSPO_CONCEPTO_PAGO', '1041'),
-            'serie_pago'       => env('REP_TRANSPO_SERIE_PAGO', 'CP'),
+            'serie_pago'       => env('REP_TRANSPO_SERIE_PAGO', 'CPT'),
             'abreviaturas_sucursal' => [
                 'NOGALES'    => 'NOG',
                 'LAREDO'     => 'NLD',
@@ -168,7 +168,7 @@ return [
         'INTSHIPPERTS' => [
             // 101 Pago del cliente SOL
             'concepto_pago'    => env('REP_INTSHIPPERTS_CONCEPTO_PAGO', '101'),
-            'serie_pago'       => env('REP_INTSHIPPERTS_SERIE_PAGO', 'CP'),
+            'serie_pago'       => env('REP_INTSHIPPERTS_SERIE_PAGO', 'CPI'),
             'saldar_documento' => env('REP_INTSHIPPERTS_SALDAR_DOCUMENTO', '520174.0'),
             'saldar_serie'     => env('REP_INTSHIPPERTS_SALDAR_SERIE', 'ZLO'),
             'lugar_expedicion' => env('REP_INTSHIPPERTS_LUGAR_EXPEDICION', ''),

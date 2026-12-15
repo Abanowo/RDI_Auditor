@@ -3027,17 +3027,23 @@ class IngresoConciliadoController extends Controller
                 $bloquesArchivos = [];
 
                 // 1. Archivos UI normal (Ingresos)
-                $urlApiNormal = "https://sistema.intactics.com/v3/operaciones/{$tipoApi}/{$idOp}/get-files-momentaneo";
-                $respNormal = Http::withoutVerifying()->timeout(10)->get($urlApiNormal);
-                if ($respNormal->successful() && is_array($respNormal->json())) {
-                    $bloquesArchivos[] = $respNormal->json();
+                $archivosNormales = $this->archivosApiOperacion(
+                    "https://sistema.intactics.com/v3/operaciones/{$tipoApi}/{$idOp}/get-files-momentaneo",
+                    $idOp,
+                    'normal'
+                );
+                if ($archivosNormales !== null) {
+                    $bloquesArchivos[] = $archivosNormales;
                 }
 
-                // 2. Archivos Extras (TXT y Cuentas por Pagar)
-                $urlApiTxt = "https://sistema.intactics.com/v3/operaciones/{$tipoApi}/{$idOp}/get-files-txt-momentaneo";
-                $respTxt = Http::withoutVerifying()->timeout(10)->get($urlApiTxt);
-                if ($respTxt->successful() && is_array($respTxt->json())) {
-                    $bloquesArchivos[] = $respTxt->json();
+                // 2. Archivos Extras (TXT y Cuentas por Pagar). Si no responde, se sigue con los normales
+                $archivosExtras = $this->archivosApiOperacion(
+                    "https://sistema.intactics.com/v3/operaciones/{$tipoApi}/{$idOp}/get-files-txt-momentaneo",
+                    $idOp,
+                    'txt'
+                );
+                if ($archivosExtras !== null) {
+                    $bloquesArchivos[] = $archivosExtras;
                 }
 
                 $archivosPlanos = [];
@@ -3184,6 +3190,39 @@ class IngresoConciliadoController extends Controller
         $resultados['operaciones'] = collect($resultados['operaciones'])->unique('id')->values()->all();
 
         return response()->json($resultados);
+    }
+
+    /**
+     * Lista de archivos de una operación desde la API de sistema.intactics.com.
+     * Reintenta una vez y, si no responde, regresa null sin cortar la búsqueda.
+     */
+    private function archivosApiOperacion(string $url, $idOperacion, string $etiqueta): ?array
+    {
+        try {
+            $respuesta = Http::withoutVerifying()
+                ->connectTimeout(5)
+                ->timeout(20)
+                ->retry(2, 500, null, false) // 2 intentos, medio segundo entre ellos, sin lanzar excepción por HTTP 4xx/5xx
+                ->get($url);
+
+            if ($respuesta->successful() && is_array($respuesta->json())) {
+                return $respuesta->json();
+            }
+
+            Log::warning('[TRANSPORTACTICS] La API de archivos no respondió bien', [
+                'operacion' => $idOperacion,
+                'lista'     => $etiqueta,
+                'status'    => $respuesta->status(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('[TRANSPORTACTICS] La API de archivos no respondió a tiempo', [
+                'operacion' => $idOperacion,
+                'lista'     => $etiqueta,
+                'error'     => $e->getMessage(),
+            ]);
+        }
+
+        return null;
     }
 
     private function procesarIngresoIntshipperts(array $terminosBuscados)

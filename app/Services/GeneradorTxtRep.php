@@ -740,13 +740,23 @@ class GeneradorTxtRep
         return $lineas;
     }
 
-    /**
-     * [encSERIE] del REP: prefijo (CP) + abreviatura de la sucursal del ingreso.
-     * "NOGALES IMPO" → CPNOG, "MANZANILLO INTSHIPPERTS" → CPZLO, "TIJUANA TRANSPORTACTICS" → CPTIJ.
+     /**
+     * [encSERIE] del REP.
+     * - Transportactics e Intshipperts: serie fija de su empresa (CPT / CPI).
+     * - InTactics: prefijo (CP) + abreviatura de la sucursal → CPNOG, CPZLO, CPTIJ...
      */
     private function seriePagoSucursal(string $sucursal): string
     {
-        $prefijo = strtoupper($this->valorEmpresa('serie_pago', (string) config('rep.serie_pago', self::SERIE_PAGO)));
+        // Otra empresa emisora: su serie tal cual, sin sucursal
+        if (!empty($this->empresa)) {
+            $serieEmpresa = strtoupper($this->valorEmpresa('serie_pago'));
+            if ($serieEmpresa === '') {
+                $this->errores['encSERIE'] = 'Falta la serie del REP de ' . ($this->resumen['emisora'] ?? 'la empresa') . ' en config/rep.php (empresas → serie_pago).';
+            }
+            return $serieEmpresa;
+        }
+
+        $prefijo = strtoupper((string) config('rep.serie_pago', self::SERIE_PAGO));
         $texto = $this->normalizar($sucursal);
 
         foreach ((array) config('rep.abreviaturas_sucursal', []) as $ciudad => $abreviatura) {
