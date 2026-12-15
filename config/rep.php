@@ -56,6 +56,16 @@ return [
     */
     'concepto_pago' => env('REP_CONCEPTO_PAGO', ''),
     'serie_pago'    => env('REP_SERIE_PAGO', 'CP'),
+    'abreviaturas_sucursal' => [
+        'NOGALES'    => 'NOG',
+        'LAREDO'     => 'NL',
+        'TIJUANA'    => 'TIJ',
+        'MEXICALI'   => 'MXL',
+        'MANZANILLO' => 'ZLO',
+        'VERACRUZ'   => 'VER',
+        'ALTAMIRA'   => 'ALT',
+        'ENSENADA'   => 'ENS',
+    ],
 
     /*
     | Documentos a saldar: concepto + serie + folio (guía técnica de SyncCOM, nov. 2026).
@@ -131,6 +141,16 @@ return [
             // 1041 Pago del cliente SOL 40
             'concepto_pago'    => env('REP_TRANSPO_CONCEPTO_PAGO', '1041'),
             'serie_pago'       => env('REP_TRANSPO_SERIE_PAGO', 'CP'),
+            'abreviaturas_sucursal' => [
+                'NOGALES'    => 'NOG',
+                'LAREDO'     => 'NLD',
+                'TIJUANA'    => 'TIJ',
+                'MEXICALI'   => 'MXL',
+                'MANZANILLO' => 'ZLO',
+                'VERACRUZ'   => 'VER',
+                'ALTAMIRA'   => 'ALT',
+                'ENSENADA'   => 'ENS',
+            ],
             'saldar_documento' => env('REP_TRANSPO_SALDAR_DOCUMENTO', '520174.0'),
             'saldar_serie'     => env('REP_TRANSPO_SALDAR_SERIE', ''),
             'saldar_series'    => [

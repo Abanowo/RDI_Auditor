@@ -679,7 +679,7 @@ class GeneradorTxtRep
         if ($beneficiaria['cuenta'] === '') {
             $this->advertencias['encBANCOCUENTA'] = "El banco receptor '" . ($datos['banco_receptor'] ?? '') . "' no tiene cuenta capturada en config/rep.php → cuentas_beneficiarias.";
         }
-        $seriePago    = $this->valorEmpresa('serie_pago', (string) config('rep.serie_pago', self::SERIE_PAGO));
+            $seriePago    = $this->seriePagoSucursal((string) ($datos['sucursal'] ?? ''));
 
         if ($moneda === 2 && (!is_numeric($tipoCambio) || (float) $tipoCambio <= 1)) {
             $this->errores['encTIPOCAMBIO'] = 'El pago es en dólares y no se indicó un tipo de cambio válido.';
@@ -738,6 +738,27 @@ class GeneradorTxtRep
         ];
 
         return $lineas;
+    }
+
+    /**
+     * [encSERIE] del REP: prefijo (CP) + abreviatura de la sucursal del ingreso.
+     * "NOGALES IMPO" → CPNOG, "MANZANILLO INTSHIPPERTS" → CPZLO, "TIJUANA TRANSPORTACTICS" → CPTIJ.
+     */
+    private function seriePagoSucursal(string $sucursal): string
+    {
+        $prefijo = strtoupper($this->valorEmpresa('serie_pago', (string) config('rep.serie_pago', self::SERIE_PAGO)));
+        $texto = $this->normalizar($sucursal);
+
+        foreach ((array) config('rep.abreviaturas_sucursal', []) as $ciudad => $abreviatura) {
+            if (str_contains($texto, strtoupper((string) $ciudad))) {
+                $abreviatura = strtoupper(trim((string) $abreviatura));
+                // Si ya viene completa en el config (p. ej. serie_pago = CPNOG), no se duplica
+                return str_ends_with($prefijo, $abreviatura) ? $prefijo : $prefijo . $abreviatura;
+            }
+        }
+
+        $this->errores['encSERIE'] = "No hay abreviatura para la sucursal '{$sucursal}' (config/rep.php → abreviaturas_sucursal); no se puede armar la serie del REP.";
+        return $prefijo;
     }
 
         /**
