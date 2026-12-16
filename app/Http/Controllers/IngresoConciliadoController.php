@@ -20,6 +20,8 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use App\Exports\IngresosMensualesExport;
+use Maatwebsite\Excel\Facades\Excel;
 use Carbon\Carbon;
 
 class IngresoConciliadoController extends Controller
@@ -3779,6 +3781,47 @@ class IngresoConciliadoController extends Controller
         }
     }
 
+    /**
+     * Descarga en Excel los ingresos de un día o de un rango de fechas.
+     * ?fecha_inicio=2026-12-01&fecha_fin=2026-12-15  (sin fecha_fin = solo ese día)
+     */
+    public function descargarReporteExcel(Request $request)
+    {
+        $request->validate([
+            'fecha_inicio' => 'required|date',
+            'fecha_fin'    => 'nullable|date|after_or_equal:fecha_inicio',
+        ], [
+            'fecha_inicio.required'  => 'Selecciona la fecha del reporte.',
+            'fecha_fin.after_or_equal' => 'La fecha final no puede ser anterior a la inicial.',
+        ]);
+
+        $inicio = Carbon::parse($request->input('fecha_inicio'))->format('Y-m-d');
+        $fin = $request->filled('fecha_fin')
+            ? Carbon::parse($request->input('fecha_fin'))->format('Y-m-d')
+            : $inicio;
+
+        $hayRegistros = IngresoConciliado::whereDate('fecha', '>=', $inicio)
+            ->whereDate('fecha', '<=', $fin)
+            ->exists();
+
+        if (!$hayRegistros) {
+            $periodo = $inicio === $fin ? "el {$inicio}" : "del {$inicio} al {$fin}";
+            return response()->json(['error' => "No hay ingresos registrados {$periodo}."], 404);
+        }
+
+        $nombreArchivo = $inicio === $fin
+            ? "reporte_ingresos_{$inicio}.xlsx"
+            : "reporte_ingresos_{$inicio}_al_{$fin}.xlsx";
+
+        Log::info('[REPORTE INGRESOS] Descarga', [
+            'desde'   => $inicio,
+            'hasta'   => $fin,
+            'usuario' => optional(auth()->user())->email,
+        ]);
+
+        return Excel::download(new IngresosMensualesExport($inicio, $fin), $nombreArchivo);
+    }
+
     public function verDesglose($id)
     {
         try {
@@ -3812,7 +3855,13 @@ class IngresoConciliadoController extends Controller
             'filas.*.referencia'          => 'required|string|distinct',
             'filas.*.referencia_original' => 'nullable|string',
             'recalcular_totales'          => 'nullable|boolean',
+            'desglose_anticipo'           => 'nullable|boolean',
             'filas.*.detalle_maniobras' => 'nullable|array',
+            'filas.*.fecha'               => 'nullable|date',
+            'filas.*.enviar_complemento'  => 'nullable|boolean',
+            'filas.*.operacion_id'        => 'nullable|integer',
+            'filas.*.operacion_type'      => 'nullable|string|max:255',
+            'filas.*.folio_factura'       => 'nullable|string|max:50',
         ], [
             'filas.*.referencia.required' => 'Todas las operaciones necesitan una referencia.',
             'filas.*.referencia.distinct' => 'Hay referencias repetidas en el desglose.',
@@ -3883,6 +3932,23 @@ class IngresoConciliadoController extends Controller
         try {
             $filas = (array) $request->input('filas', []);
             $ahora = now();
+
+            // Check "Desglose de anticipo": solo Manzanillo
+            if ($tipo === 'manzanillo' && $request->has('desglose_anticipo')) {
+                DB::table('ingresos_conciliados')
+                    ->where('id', $ingreso->id)
+                    ->update(['desglose_anticipo' => $request->boolean('desglose_anticipo') ? 1 : 0]);
+            }
+
+            // Renglones con complemento ya generado: no se modifican ni se borran
+            $referenciasBloqueadas = DB::table('ingreso_operacion')
+                ->where('ingreso_id', $ingreso->id)
+                ->whereNotNull('complemento_pago_id')
+                ->pluck('referencia')
+                ->map(function ($ref) {
+                    return trim((string) $ref);
+                })
+                ->all();
  
             // 1. Quitar las filas que el usuario eliminó en el modal
             $referenciasOriginales = collect($filas)
@@ -3893,7 +3959,9 @@ class IngresoConciliadoController extends Controller
                 ->values()
                 ->all();
  
-            $consultaBorrar = DB::table('ingreso_operacion')->where('ingreso_id', $ingreso->id);
+            $consultaBorrar = DB::table('ingreso_operacion')
+                ->where('ingreso_id', $ingreso->id)
+                ->whereNull('complemento_pago_id');
             if (!empty($referenciasOriginales)) {
                 $consultaBorrar->whereNotIn('referencia', $referenciasOriginales);
             }
@@ -3901,10 +3969,36 @@ class IngresoConciliadoController extends Controller
  
             // 2. Actualizar las existentes e insertar las nuevas
             foreach ($filas as $fila) {
+                $referenciaOriginal = isset($fila['referencia_original']) ? trim((string) $fila['referencia_original']) : '';
+
+                // Ya se mandó a complemento: se deja tal cual
+                if ($referenciaOriginal !== '' && in_array($referenciaOriginal, $referenciasBloqueadas, true)) {
+                    continue;
+                }
+
                 $datos = [
-                    'referencia' => trim((string) $fila['referencia']),
-                    'updated_at' => $ahora,
+                    'referencia'         => trim((string) $fila['referencia']),
+                    // Complemento por operación: solo Manzanillo
+                    'enviar_complemento' => ($tipo === 'manzanillo' && !empty($fila['enviar_complemento'])) ? 1 : 0,
+                    'updated_at'         => $ahora,
                 ];
+
+                // La fecha del renglón solo se usa en Manzanillo; las demás sucursales no la tocan
+                if ($tipo === 'manzanillo') {
+                    $datos['fecha'] = !empty($fila['fecha'])
+                        ? Carbon::parse($fila['fecha'])->toDateString()
+                        : $ahora->toDateString();
+                }
+
+                // Operación y folio que vienen de la referencia del Google Sheet.
+                // El folio es el que liga el abono con su factura de honorarios y su nota de cargo.
+                $operacionId = isset($fila['operacion_id']) && is_numeric($fila['operacion_id']) ? (int) $fila['operacion_id'] : null;
+                $operacionType = trim((string) ($fila['operacion_type'] ?? ''));
+                $datos['operacion_id']   = $operacionId;
+                $datos['operacion_type'] = $operacionId && $operacionType !== '' ? $operacionType : 'GENERICO';
+
+                $folioFactura = $this->normalizarFolioFactura($fila['folio_factura'] ?? '');
+                $datos['folio_factura'] = ($folioFactura !== '' && strlen($folioFactura) !== 7) ? $folioFactura : null;
  
                 foreach ($camposNumericos as $campo) {
                     $datos[$campo] = round($convertir($fila[$campo] ?? 0), 2);
@@ -3943,20 +4037,22 @@ class IngresoConciliadoController extends Controller
                     $gpcFila += $datos[$concepto];
                 }
                 $datos['monto_gpc'] = round($gpcFila, 2);
- 
-                $referenciaOriginal = isset($fila['referencia_original']) ? trim((string) $fila['referencia_original']) : '';
+
+                // Sin honorarios no hay factura que saldar: no puede ir al complemento
+                if ($datos['monto_cfdi'] <= 0) {
+                    $datos['enviar_complemento'] = 0;
+                }
  
                 if ($referenciaOriginal !== '') {
                     DB::table('ingreso_operacion')
                         ->where('ingreso_id', $ingreso->id)
                         ->where('referencia', $referenciaOriginal)
+                        ->whereNull('complemento_pago_id')
                         ->update($datos);
                 } else {
                     DB::table('ingreso_operacion')->insert(array_merge($datos, [
-                        'ingreso_id'     => $ingreso->id,
-                        'operacion_id'   => null,
-                        'operacion_type' => 'GENERICO',
-                        'created_at'     => $ahora,
+                        'ingreso_id' => $ingreso->id,
+                        'created_at' => $ahora,
                     ]));
                 }
             }
@@ -4132,7 +4228,21 @@ class IngresoConciliadoController extends Controller
      */
     private function ingresoBloqueado($ingreso): bool
     {
-        return strtoupper((string) ($ingreso->estado_envio ?? '')) === 'ENVIADO' || !empty($ingreso->timbrado);
+        $enviadoOTimbrado = strtoupper((string) ($ingreso->estado_envio ?? '')) === 'ENVIADO' || !empty($ingreso->timbrado);
+
+        if (!$enviadoOTimbrado) {
+            return false;
+        }
+
+        return !$this->tieneComplementosPorOperacion($ingreso->id);
+    }
+
+    private function tieneComplementosPorOperacion($ingresoId): bool
+    {
+        return DB::table('ingreso_operacion')
+            ->where('ingreso_id', $ingresoId)
+            ->whereNotNull('complemento_pago_id')
+            ->exists();
     }
 
     /**
@@ -4676,6 +4786,11 @@ class IngresoConciliadoController extends Controller
                 'lineas'       => $lineas,
                 'advertencias' => $generador->advertencias(),
                 'cliente'      => $resumen['perfil'] ?? [],
+                'por_operacion' => $generador->esPorOperacion(),
+                'operaciones'  => DB::table('ingreso_operacion')
+                    ->whereIn('id', $generador->filasIncluidas() ?: [0])
+                    ->orderBy('fecha')
+                    ->get(['id', 'fecha', 'referencia', 'monto_cfdi']),
                 'documentos'   => collect($resumen['documentos'] ?? [])->map(function ($d) {
                     return [
                         'serie'   => $d['serie'] ?? '',
@@ -4709,37 +4824,75 @@ class IngresoConciliadoController extends Controller
             ->unique()
             ->values();
 
-        $nombreArchivo = 'REP_' . $serie . ($folios->isNotEmpty() ? $folios->implode('-') : 'SINFOLIO') . '_' . $ingreso->id . '.txt';
+        $porOperacion = $generador->esPorOperacion();
+        $filasIncluidas = $generador->filasIncluidas();
 
-        // Archivo en la raíz del disco. El id del ingreso en el nombre evita que se sobrescriban
-        // los REP de distintas parcialidades de la misma factura. Si se vuelve a generar el del mismo ingreso, se reemplaza.
+        // Por operación: cada REP es un registro nuevo; el nombre lleva el número de complemento
+        // del ingreso (REP_ZLO6748_152_C2.txt) para no pisar los anteriores.
+        // Normal: un solo REP por ingreso; si se vuelve a generar, se reemplaza.
+        $sufijo = '';
+        if ($porOperacion) {
+            $numero = DB::table('complemento_pago')->where('ingreso_conciliado_id', $ingreso->id)->count() + 1;
+            $sufijo = '_C' . $numero;
+        }
+
+        $nombreArchivo = 'REP_' . $serie . ($folios->isNotEmpty() ? $folios->implode('-') : 'SINFOLIO') . '_' . $ingreso->id . $sufijo . '.txt';
         $rutaTxt = $nombreArchivo;
 
         /** @var \Illuminate\Filesystem\FilesystemAdapter $discoPersonalizado */
         $discoPersonalizado = Storage::disk('storageOldProyect');
         $discoPersonalizado->put($rutaTxt, $contenido);
 
-        // Registrar el TXT ligado al ingreso
+        // Registrar el TXT ligado al ingreso:
+        // si el ingreso ya tiene complemento, se le agrega el TXT; si no, se crea el registro solo con el ingreso y el TXT
         $datosTxt = [
             'ruta_txt'   => $rutaTxt,
             'nombre_txt' => $nombreArchivo,
             'updated_at' => now(),
         ];
 
-        // Si el ingreso ya tiene un registro de complemento, se le agrega el TXT; si no, se crea
-        $complementoId = DB::table('complemento_pago')
-            ->where('ingreso_conciliado_id', $ingreso->id)
-            ->orderBy('id', 'desc')
-            ->value('id');
+        DB::beginTransaction();
+        try {
+            if ($porOperacion) {
+                // Un complemento nuevo por cada envío y sus renglones quedan bloqueados
+                $complementoId = DB::table('complemento_pago')->insertGetId($datosTxt + [
+                    'ingreso_conciliado_id' => $ingreso->id,
+                    'timbrado'              => 0,
+                    'created_at'            => now(),
+                ]);
 
-        if ($complementoId) {
-            DB::table('complemento_pago')->where('id', $complementoId)->update($datosTxt);
-        } else {
-            $complementoId = DB::table('complemento_pago')->insertGetId($datosTxt + [
-                'ingreso_conciliado_id' => $ingreso->id,
-                'timbrado'              => 0,
-                'created_at'            => now(),
-            ]);
+                DB::table('ingreso_operacion')
+                    ->where('ingreso_id', $ingreso->id)
+                    ->whereIn('id', $filasIncluidas)
+                    ->whereNull('complemento_pago_id')
+                    ->update([
+                        'complemento_pago_id' => $complementoId,
+                        'enviar_complemento'  => 0,
+                        'updated_at'          => now(),
+                    ]);
+            } else {
+                // Si el ingreso ya tiene un registro de complemento, se le agrega el TXT; si no, se crea
+                $complementoId = DB::table('complemento_pago')
+                    ->where('ingreso_conciliado_id', $ingreso->id)
+                    ->orderBy('id', 'desc')
+                    ->value('id');
+
+                if ($complementoId) {
+                    DB::table('complemento_pago')->where('id', $complementoId)->update($datosTxt);
+                } else {
+                    $complementoId = DB::table('complemento_pago')->insertGetId($datosTxt + [
+                        'ingreso_conciliado_id' => $ingreso->id,
+                        'timbrado'              => 0,
+                        'created_at'            => now(),
+                    ]);
+                }
+            }
+
+            DB::commit();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            Log::error('[REP] No se pudo registrar el complemento', ['ingreso_id' => $ingreso->id, 'error' => $e->getMessage()]);
+            return response()->json(['error' => 'Se generó el TXT pero no se pudo registrar el complemento: ' . $e->getMessage()], 500);
         }
 
         // Confirmación de lo que quedó guardado
@@ -4751,6 +4904,8 @@ class IngresoConciliadoController extends Controller
             'ruta_txt'       => $guardado->ruta_txt ?? null,
             'nombre_txt'     => $guardado->nombre_txt ?? null,
             'timbrar'        => $opciones['timbrar'],
+            'por_operacion'  => $porOperacion,
+            'filas'          => $filasIncluidas,
             'usuario'        => optional(auth()->user())->email,
         ]);
 
@@ -4765,10 +4920,14 @@ class IngresoConciliadoController extends Controller
 
         return response()->json([
             'success'        => true,
-            'message'        => "Complemento generado y guardado: {$nombreArchivo}",
+            'message'        => $porOperacion
+                ? 'Complemento generado con ' . count($filasIncluidas) . " operación(es): {$nombreArchivo}. Esas operaciones quedaron bloqueadas en el desglose."
+                : "Complemento generado y guardado: {$nombreArchivo}",
             'complemento_id' => $complementoId,
             'nombre_txt'     => $guardado->nombre_txt ?? $nombreArchivo,
             'ruta_txt'       => $guardado->ruta_txt ?? $rutaTxt,
+            'por_operacion'  => $porOperacion,
+            'filas_enviadas' => $porOperacion ? count($filasIncluidas) : null,
             'advertencias'   => $generador->advertencias(),
         ]);
     }

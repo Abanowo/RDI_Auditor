@@ -6,11 +6,11 @@
     <tr>
         <td colspan="4">Del: <b>{{ \Carbon\Carbon::parse($fechaInicio)->format('d/m/Y') }}</b> al <b>{{ \Carbon\Carbon::parse($fechaFin)->format('d/m/Y') }}</b></td>
     </tr>
-    <tr><td colspan="10"></td></tr>
+    <tr><td colspan="12"></td></tr>
 
     <!-- BARRA SUCURSAL (Hoja) -->
     <tr>
-        <td colspan="10" style="background-color: #002060; color: #ffffff; text-align: center; font-weight: bold; font-size: 14px;">
+        <td colspan="12" style="background-color: #002060; color: #ffffff; text-align: center; font-weight: bold; font-size: 14px;">
             SUCURSAL: {{ strtoupper($sucursal) }}
         </td>
     </tr>
@@ -70,11 +70,11 @@
     @endphp
 
     <table>
-        <tr><td colspan="10"></td></tr>
+        <tr><td colspan="12"></td></tr>
         
         <!-- BARRA DIVISORIA DEL TIPO DE OPERACIÓN -->
         <tr>
-            <td colspan="10" style="background-color: #ffc000; color: #002060; text-align: center; font-weight: bold; font-size: 13px;">
+            <td colspan="12" style="background-color: #ffc000; color: #002060; text-align: center; font-weight: bold; font-size: 13px;">
                 OPERACIÓN: {{ $tipoOp }}
             </td>
         </tr>
@@ -92,11 +92,17 @@
     <!-- AGRUPACIÓN POR EMPRESA PARA ESTA OPERACIÓN -->
     @foreach($gruposEmpresa as $nombreEmpresa => $ingresosGrupo)
         @if($ingresosGrupo->isNotEmpty())
+            @php
+                // La columna DIFERENCIA solo aparece si algún ingreso del grupo tiene saldo a favor o en contra
+                $hayDiferencias = $ingresosGrupo->contains(function ($i) {
+                    return !empty($i->reporte_diferencia);
+                });
+            @endphp
             <table>
-                <tr><td colspan="10"></td></tr>
+                <tr><td colspan="12"></td></tr>
                 
                 <tr>
-                    <td colspan="10" style="background-color: #d9e1f2; font-weight: bold; font-size: 12px; color: #002060; text-align: center;">
+                    <td colspan="12" style="background-color: #d9e1f2; font-weight: bold; font-size: 12px; color: #002060; text-align: center;">
                         DESGLOSE POR SERVICIO: {{ strtoupper($nombreEmpresa) }}
                     </td>
                 </tr>
@@ -108,13 +114,12 @@
                     <th>REFERENCIA</th>
                     
                     @if($nombreEmpresa == 'INTSHIPPERTS')
-                        <th>ANTICIPO</th>
-                        <th>ALMAN / FLETE</th>
+                        <th>ALMAN</th>
+                        <th>FACTURA INTSHIPPERTS</th>
                     @elseif($nombreEmpresa == 'Transportactics')
                         <th>FLETE (XML)</th>
                         <th>PAGO PROVEEDOR</th>
                         <th style="background-color: #28a745; color: #ffffff;">GANANCIA</th>
-                        <th style="background-color: #d9534f; color: #ffffff;">DIFERENCIA</th>
                     @else
                         @if($esManzanillo)
                             <th>ANTICIPO</th>
@@ -132,6 +137,10 @@
                             <th>MUEST</th>
                             <th>LLC</th>
                         @endif
+                    @endif
+
+                    @if($hayDiferencias)
+                        <th style="background-color: #7f6000; color: #ffffff;">DIFERENCIA</th>
                     @endif
                 </tr>
 
@@ -151,12 +160,7 @@
                             <td>{{ $ingreso->flete > 0 ? '$ ' . number_format($ingreso->flete, 2) : '$-' }}</td>
                             <td>{{ $ingreso->pago_proveedor > 0 ? '$ ' . number_format($ingreso->pago_proveedor, 2) : '$-' }}</td>
                             <td style="color: #28a745; font-weight: bold;">{{ $ingreso->ganancia != 0 ? '$ ' . number_format($ingreso->ganancia, 2) : '$-' }}</td>
-                            
-                            @php $diferencia = $ingreso->monto_deposito - $ingreso->flete; @endphp
-                            <td style="font-weight: bold; color: {{ $diferencia != 0 ? '#d9534f' : '#5cb85c' }};">
-                                {{ $diferencia != 0 ? '$ ' . number_format($diferencia, 2) : 'OK' }}
-                            </td>
-                            
+
                         @else
                             @if($esManzanillo)
                                 <td>{{ $ingreso->anticipo > 0 ? '$ ' . number_format($ingreso->anticipo, 2) : '$-' }}</td>
@@ -174,6 +178,17 @@
                                 <td>{{ $ingreso->muestras > 0 ? '$ ' . number_format($ingreso->muestras, 2) : '$-' }}</td>
                                 <td>{{ $ingreso->llc > 0 ? '$ ' . number_format($ingreso->llc, 2) : '$-' }}</td>
                             @endif
+                        @endif
+
+                        @if($hayDiferencias)
+                            @php
+                                $tipoDiferencia = $ingreso->reporte_diferencia_tipo ?? '';
+                                $colorDiferencia = $tipoDiferencia === 'FAVOR' ? '#548235' : ($tipoDiferencia === 'CONTRA' ? '#c00000' : '#333333');
+                                $fondoDiferencia = $tipoDiferencia === 'FAVOR' ? '#e2efda' : ($tipoDiferencia === 'CONTRA' ? '#fce4e4' : '');
+                            @endphp
+                            <td style="font-weight: bold; color: {{ $colorDiferencia }};{{ $fondoDiferencia ? ' background-color: ' . $fondoDiferencia . ';' : '' }}">
+                                {{ $ingreso->reporte_diferencia ?? '' }}
+                            </td>
                         @endif
                     </tr>
                 @endforeach

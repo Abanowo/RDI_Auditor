@@ -63,6 +63,35 @@
             Este ingreso ya fue enviado o timbrado. Puedes consultar el desglose, pero no modificarlo.
           </div>
 
+          <div v-if="!bloqueado" class="mb-4 flex flex-wrap items-center gap-4 text-base">
+            <label class="inline-flex items-center gap-2 cursor-pointer select-none font-semibold text-gray-600">
+              <input type="checkbox" v-model="soloReferenciasCliente" class="w-5 h-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+              Solo referencias de {{ ingreso.cliente_nombre || 'este cliente' }}
+            </label>
+            <span class="text-sm text-gray-400">
+              <template v-if="cargandoSheet">Cargando referencias del Sheet…</template>
+              <template v-else-if="errorSheet">{{ errorSheet }}</template>
+              <template v-else>{{ opcionesReferencia.length }} referencia(s) disponibles</template>
+            </span>
+            <button v-if="!cargandoSheet" type="button" @click="cargarReferenciasSheet"
+              class="text-sm font-bold text-blue-600 hover:text-blue-800">Actualizar</button>
+          </div>
+
+          <!-- Solo Manzanillo: el anticipo grande se va restando con cada operación -->
+          <label v-if="esManzanillo" class="mb-4 inline-flex items-center gap-3 px-4 py-2.5 rounded-lg border cursor-pointer select-none"
+            :class="desgloseAnticipo ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-white'">
+            <input type="checkbox" v-model="desgloseAnticipo" :disabled="bloqueado"
+              class="w-5 h-5 rounded border-gray-300 text-amber-600 focus:ring-amber-500">
+            <span class="text-base font-black text-gray-800">Desglose de anticipo</span>
+            <span class="text-sm font-semibold text-gray-500">Resta del anticipo grande lo que se agregue en cada operación</span>
+          </label>
+
+          <div v-if="filaBolsa" class="mb-5 px-5 py-3 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-base">
+            <b>Anticipo por desglosar:</b> {{ formatearDinero(restanteBolsa) }}.
+            Cada operación que agregues se descuenta del renglón <b>{{ filaBolsa.referencia }}</b>.
+            Marca <b>Complemento</b> en las operaciones que quieras enviar y guarda antes de generar el REP.
+          </div>
+
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div class="px-5 py-4 bg-blue-50 border border-blue-200 rounded-lg">
               <p class="text-base font-bold text-blue-700 mb-1">Depósito</p>
@@ -114,33 +143,77 @@
             </button>
           </div>
 
-          <div v-else class="border border-gray-200 rounded-xl overflow-x-auto">
+          <!-- Espacio extra abajo mientras el select está abierto: el contenedor con scroll horizontal recorta la lista -->
+          <div v-else class="border border-gray-200 rounded-xl overflow-x-auto transition-all" :class="{ 'pb-80': selectReferenciaAbierto }">
             <table class="w-full text-left">
               <thead class="bg-gray-50 text-gray-700 text-base font-black border-b border-gray-200">
                 <tr>
+                  <th v-if="esManzanillo" class="px-4 py-3 min-w-[170px]">Fecha</th>
                   <th class="px-4 py-3 min-w-[220px]">Referencia</th>
                   <th v-for="concepto in conceptos" :key="'th-' + concepto.key" class="px-3 py-3 text-right min-w-[140px]">
                     {{ concepto.label }}
                   </th>
                   <th v-if="mostrarGpc" class="px-4 py-3 text-right min-w-[140px]">Total GPC</th>
+                  <th v-if="esManzanillo" class="px-4 py-3 text-center min-w-[140px]">Complemento</th>
                   <th class="px-4 py-3 text-right w-[110px]"><span class="sr-only">Acciones</span></th>
                 </tr>
               </thead>
 
               <tbody class="text-gray-700 text-lg">
                 <template v-for="(fila, index) in filas">
-                  <tr :key="'fila-' + fila._uid" class="border-b border-gray-100 align-top">
+                  <tr :key="'fila-' + fila._uid" class="border-b border-gray-100 align-top"
+                    :class="filaBloqueada(fila) ? 'bg-gray-50' : (esFilaBolsa(fila) ? 'bg-amber-50/50' : '')">
+                    <td v-if="esManzanillo" class="px-4 py-3">
+                      <input type="date" v-model="fila.fecha" :disabled="bloqueado || filaBloqueada(fila)"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-600">
+                    </td>
                     <td class="px-4 py-3">
-                      <input type="text" v-model="fila.referencia" :disabled="bloqueado"
-                        class="w-full px-3 py-2 border border-gray-300 rounded-md font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-600"
-                        placeholder="Pedimento o contenedor">
-                      <p class="text-sm font-semibold text-gray-400 mt-1.5">{{ etiquetaOperacion(fila) }}</p>
+                      <!-- Renglón bloqueado / anticipo grande: solo lectura -->
+                      <input v-if="bloqueado || filaBloqueada(fila) || esFilaBolsa(fila)" type="text" :value="fila.referencia" disabled
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md font-bold bg-gray-100 text-gray-600">
+
+                      <!-- Referencias del Google Sheet (o texto libre con Enter) -->
+                      <multiselect v-else
+                        :value="valorReferencia(fila)"
+                        :options="opcionesReferencia"
+                        track-by="label" label="label"
+                        :taggable="true"
+                        :allow-empty="false"
+                        :show-labels="false"
+                        :options-limit="200"
+                        :loading="cargandoSheet || fila._buscando"
+                        :disabled="fila._buscando"
+                        placeholder="Busca la referencia del Sheet..."
+                        tag-placeholder="Enter para usar este texto"
+                        open-direction="bottom"
+                        class="multiselect-referencia"
+                        @open="selectReferenciaAbierto = true"
+                        @close="selectReferenciaAbierto = false"
+                        @select="opcion => seleccionarReferencia(fila, opcion)"
+                        @tag="texto => referenciaManual(fila, texto)">
+                        <template slot="option" slot-scope="props">
+                          <div class="leading-tight">
+                            <div class="font-bold">{{ props.option.label }}</div>
+                            <div v-if="props.option.cliente && !props.option.isTag" class="text-xs opacity-70">{{ props.option.cliente }}</div>
+                            <div v-if="props.option.isTag" class="text-xs opacity-70">Usar "{{ props.option.label }}" como texto libre</div>
+                          </div>
+                        </template>
+                        <template slot="noResult">No está en el Sheet. Enter para usarlo como texto libre.</template>
+                      </multiselect>
+
+                      <p class="text-sm font-semibold text-gray-400 mt-1.5">{{ esFilaBolsa(fila) ? 'Anticipo por desglosar' : etiquetaOperacion(fila) }}</p>
+                      <div v-if="fila.folio_factura || fila.pedimento" class="flex flex-wrap gap-1.5 mt-1">
+                        <span v-if="fila.folio_factura" class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-xs font-black">Folio {{ fila.folio_factura }}</span>
+                        <span v-if="fila.pedimento" class="px-2 py-0.5 rounded bg-gray-100 text-gray-600 text-xs font-bold">Ped. {{ fila.pedimento }}</span>
+                      </div>
+                      <p v-if="fila._infoSheet" class="text-xs font-semibold mt-1"
+                        :class="fila._infoSheetError ? 'text-red-600' : 'text-emerald-700'">{{ fila._infoSheet }}</p>
                     </td>
 
                     <td v-for="concepto in conceptos" :key="'td-' + fila._uid + '-' + concepto.key" class="px-3 py-3">
                         <input type="number" step="0.01" v-model.number="fila[concepto.key]"
-                          :disabled="bloqueado || (concepto.key === 'maniobras' && tieneDetalle(fila))"
-                          :title="concepto.key === 'maniobras' && tieneDetalle(fila) ? 'Suma de sus conceptos. Edítalos en Pagos a proveedores.' : ''"
+                          :disabled="bloqueado || filaBloqueada(fila) || (concepto.key === 'maniobras' && tieneDetalle(fila)) || (esFilaBolsa(fila) && concepto.key === 'anticipo')"
+                          :title="esFilaBolsa(fila) && concepto.key === 'anticipo' ? 'Se calcula: depósito menos lo desglosado en las demás operaciones' : (concepto.key === 'maniobras' && tieneDetalle(fila) ? 'Suma de sus conceptos. Edítalos en Pagos a proveedores.' : '')"
                           class="w-full px-3 py-2 border rounded-md text-right font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-600"
                           :class="aNumero(fila[concepto.key]) !== 0 ? 'border-green-300 bg-green-50 text-green-800' : 'border-gray-300'">
                         <p v-if="concepto.key === 'maniobras' && tieneDetalle(fila)"
@@ -153,6 +226,26 @@
                       <span class="inline-block py-2 font-black text-gray-800">{{ formatearDinero(totalGpcFila(fila)) }}</span>
                     </td>
 
+                    <!-- MANDAR A COMPLEMENTO (solo Manzanillo) -->
+                    <td v-if="esManzanillo" class="px-4 py-3 text-center">
+                      <span v-if="filaBloqueada(fila)"
+                        class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gray-200 text-gray-700 text-sm font-black"
+                        title="Ya se generó el complemento de esta operación">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
+                        </svg>
+                        REP generado
+                      </span>
+                      <span v-else-if="esFilaBolsa(fila)" class="text-sm text-gray-400 font-semibold">—</span>
+                      <label v-else class="inline-flex items-center gap-2 cursor-pointer select-none py-2"
+                        :title="aNumero(fila.monto_cfdi) > 0 ? 'Incluir esta operación en el próximo complemento' : 'La operación necesita honorarios (factura) para ir al complemento'">
+                        <input type="checkbox" v-model="fila.enviar_complemento" :disabled="bloqueado || aNumero(fila.monto_cfdi) <= 0"
+                          class="w-5 h-5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-40">
+                        <span class="text-sm font-bold text-gray-600">Enviar</span>
+                      </label>
+                    </td>
+
                     <td class="px-4 py-3 text-right whitespace-nowrap">
                       <button v-if="tieneProveedores" type="button" @click="alternarDetalle(fila._uid)"
                         class="p-2 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -163,7 +256,7 @@
                             d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path>
                         </svg>
                       </button>
-                      <button v-if="!bloqueado" type="button" @click="eliminarFila(index)"
+                      <button v-if="!bloqueado && !filaBloqueada(fila) && !esFilaBolsa(fila)" type="button" @click="eliminarFila(index)"
                         class="p-2 rounded-lg text-red-500 bg-red-100 hover:bg-red-500 hover:text-white transition-colors ml-1 focus:outline-none focus:ring-2 focus:ring-red-400"
                         title="Quitar operación">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -218,14 +311,19 @@
 
               <tfoot class="text-lg">
                 <tr class="bg-gray-100 border-t-2 border-gray-300">
+                  <td v-if="esManzanillo"></td>
                   <td class="px-4 py-3 font-black text-gray-800">Suma del desglose</td>
                   <td v-for="concepto in conceptos" :key="'suma-' + concepto.key" class="px-3 py-3 text-right font-black text-gray-800">
                     {{ formatearDinero(sumas[concepto.key]) }}
                   </td>
                   <td v-if="mostrarGpc" class="px-4 py-3 text-right font-black text-gray-800">{{ formatearDinero(sumaGpc) }}</td>
+                  <td v-if="esManzanillo" class="px-4 py-3 text-center text-sm font-bold text-indigo-700">
+                    <template v-if="filasParaComplemento > 0">{{ filasParaComplemento }} por enviar</template>
+                  </td>
                   <td></td>
                 </tr>
                 <tr class="bg-white">
+                  <td v-if="esManzanillo"></td>
                   <td class="px-4 py-3 font-bold text-gray-500">Registrado en el ingreso</td>
                   <td v-for="concepto in conceptos" :key="'reg-' + concepto.key" class="px-3 py-3 text-right font-bold"
                     :class="coincideConIngreso(concepto) ? 'text-gray-500' : 'text-red-600'"
@@ -236,6 +334,7 @@
                     :class="Math.abs(aNumero(ingreso.total_gpc) - sumaGpc) < 0.01 ? 'text-gray-500' : 'text-red-600'">
                     {{ formatearDinero(ingreso.total_gpc) }}
                   </td>
+                  <td v-if="esManzanillo"></td>
                   <td></td>
                 </tr>
               </tfoot>
@@ -454,6 +553,8 @@
 <script>
 import axios from 'axios';
 import Swal from 'sweetalert2';
+import Multiselect from 'vue-multiselect';
+import 'vue-multiselect/dist/vue-multiselect.min.css';
 
 // Columnas visibles por tipo de ingreso. "campoIngreso" indica la columna equivalente en ingresos_conciliados.
 const CONCEPTOS_POR_TIPO = {
@@ -522,6 +623,7 @@ let contadorUid = 0;
 
 export default {
   name: 'ModalDesgloseIngreso',
+  components: { Multiselect },
   props: {
     ingresoId: {
       type: [Number, String],
@@ -546,7 +648,14 @@ export default {
       moneda: 'MXN',
       overflowOriginal: '',
       guardando: false,
-      exportando: false
+      exportando: false,
+      // Referencias del Google Sheet
+      referenciasSheet: [],
+      cargandoSheet: false,
+      errorSheet: '',
+      soloReferenciasCliente: true,
+      desgloseAnticipo: false,
+      selectReferenciaAbierto: false
     };
   },
   computed: {
@@ -561,6 +670,52 @@ export default {
     },
     tieneProveedores() {
       return this.tipo === 'general';
+    },
+    // Las columnas de fecha y de complemento solo aplican a Manzanillo
+    esManzanillo() {
+      return this.tipo === 'manzanillo';
+    },
+    // Columnas de la tabla de montos ([fecha] + referencia + conceptos + GPC + complemento + acciones)
+    totalColumnas() {
+      // Manzanillo agrega Fecha y Complemento
+      return 1 + this.conceptos.length + (this.mostrarGpc ? 1 : 0) + 1 + (this.esManzanillo ? 2 : 0);
+    },
+    // Manzanillo: renglón guardado del anticipo grande ("ANTICIPO CLIENTE", sin operación) que se va desglosando
+    filaBolsa() {
+      if (!this.esManzanillo || !this.desgloseAnticipo) {
+        return null;
+      }
+      return this.filas.find(f => this.esFilaBolsa(f)) || null;
+    },
+    // Lo que queda del anticipo: depósito menos lo desglosado en las demás operaciones
+    restanteBolsa() {
+      if (!this.filaBolsa) {
+        return 0;
+      }
+      const desglosado = this.filas
+        .filter(f => f !== this.filaBolsa)
+        .reduce((acc, f) => acc + this.totalFila(f), 0);
+      const resto = this.deposito - desglosado - this.totalFilaSinAnticipo(this.filaBolsa);
+      return this.redondear(Math.max(0, resto));
+    },
+    // Opciones del select de referencia: las del cliente del ingreso (si hay) y sin las ya usadas
+    opcionesReferencia() {
+      const usadas = new Set(this.filas.map(f => String(f.referencia || '').trim().toUpperCase()).filter(Boolean));
+      let lista = this.referenciasSheet.filter(o => !usadas.has(String(o.label).trim().toUpperCase()));
+
+      if (this.soloReferenciasCliente) {
+        const delCliente = lista.filter(o => this.coincideCliente(o.cliente));
+        if (delCliente.length > 0) {
+          lista = delCliente;
+        }
+      }
+      return lista;
+    },
+    filasParaComplemento() {
+      if (!this.esManzanillo) {
+        return 0;
+      }
+      return this.filas.filter(f => f.enviar_complemento && !this.filaBloqueada(f)).length;
     },
     vistaActiva() {
       return this.tieneProveedores ? this.vista : 'montos';
@@ -664,7 +819,33 @@ export default {
       return { caja: 'bg-green-50 border-green-200', etiqueta: 'text-green-600', monto: 'text-green-700' };
     },
     hayCambios() {
-      return JSON.stringify(this.serializar()) !== this.snapshot;
+      return this.estadoComparable() !== this.snapshot;
+    }
+  },
+  watch: {
+    // Al activar "Desglose de anticipo" sin renglón de anticipo, se crea uno
+    desgloseAnticipo(activo) {
+      if (this.cargando || !this.esManzanillo) {
+        return;
+      }
+      if (!activo) {
+        // Se quita el renglón de anticipo que se creó automáticamente y aún no se guarda
+        this.filas = this.filas.filter(f => !(f._esBolsa && !f.referencia_original));
+        return;
+      }
+      if (this.filaBolsa) {
+        return;
+      }
+      const bolsa = this.normalizarFila(null);
+      bolsa.referencia = 'ANTICIPO CLIENTE';
+      bolsa._esBolsa = true;
+      this.filas.unshift(bolsa);
+    },
+    // Manzanillo: el anticipo del renglón grande siempre es lo que falta por desglosar
+    restanteBolsa(nuevo) {
+      if (this.filaBolsa && this.aNumero(this.filaBolsa.anticipo) !== nuevo) {
+        this.filaBolsa.anticipo = nuevo;
+      }
     }
   },
   mounted() {
@@ -688,8 +869,12 @@ export default {
         this.bloqueado = !!response.data.bloqueado;
         this.moneda = response.data.moneda || 'MXN';
         this.filas = (response.data.filas || []).map(raw => this.normalizarFila(raw));
+        this.desgloseAnticipo = this.tipo === 'manzanillo' && !!Number(this.ingreso.desglose_anticipo || 0);
         this.detallesAbiertos = [];
-        this.snapshot = JSON.stringify(this.serializar());
+        this.snapshot = this.estadoComparable();
+        if (!this.bloqueado) {
+          this.cargarReferenciasSheet();
+        }
       } catch (error) {
         console.error('Error cargando desglose', error);
         this.errorCarga = (error.response && error.response.data && error.response.data.error)
@@ -707,7 +892,15 @@ export default {
         referencia: raw ? (raw.referencia || '') : '',
         operacion_id: raw ? raw.operacion_id : null,
         operacion_type: raw ? (raw.operacion_type || 'GENERICO') : 'GENERICO',
-        pedimento: raw ? (raw.pedimento || '') : ''
+        pedimento: raw ? (raw.pedimento || '') : '',
+        fecha: raw && raw.fecha ? String(raw.fecha).substring(0, 10) : this.hoy(),
+        enviar_complemento: raw ? !!Number(raw.enviar_complemento || 0) : false,
+        complemento_pago_id: raw ? (raw.complemento_pago_id || null) : null,
+        folio_factura: raw && raw.folio_factura ? String(raw.folio_factura) : '',
+        _esBolsa: false,
+        _buscando: false,
+        _infoSheet: '',
+        _infoSheetError: false
       };
       CAMPOS_NUMERICOS.forEach(campo => {
         fila[campo] = raw ? this.aNumero(raw[campo]) : 0;
@@ -723,14 +916,20 @@ export default {
       return this.filas.map(f => {
         const salida = {
           referencia_original: f.referencia_original || null,
-          referencia: String(f.referencia || '').trim()
+          referencia: String(f.referencia || '').trim(),
+          fecha: this.esManzanillo ? (f.fecha || null) : null,
+          enviar_complemento: this.esManzanillo && !!f.enviar_complemento && !this.filaBloqueada(f),
+          operacion_id: f.operacion_id || null,
+          operacion_type: f.operacion_type || 'GENERICO',
+          folio_factura: f.folio_factura ? String(f.folio_factura).trim() : null
         };
-        if (this.tipo === 'intshipperts') {
-          salida.monto_cfdi = this.redondear(salida.flete + salida.anticipo);
-        }
         CAMPOS_NUMERICOS.forEach(campo => {
           salida[campo] = this.redondear(this.aNumero(f[campo]));
         });
+        // Intshipperts: lo cobrado en la operación es la factura más el ALMAN
+        if (this.tipo === 'intshipperts') {
+          salida.monto_cfdi = this.redondear(salida.flete + salida.anticipo);
+        }
         CAMPOS_TEXTO.forEach(campo => {
           salida[campo] = f[campo] ? String(f[campo]).trim() : '';
         });
@@ -752,6 +951,9 @@ export default {
 
     async eliminarFila(index) {
       const fila = this.filas[index];
+      if (this.filaBloqueada(fila) || this.esFilaBolsa(fila)) {
+        return;
+      }
       const tieneMontos = CAMPOS_NUMERICOS.some(campo => this.aNumero(fila[campo]) !== 0);
 
       if (tieneMontos || fila.referencia_original) {
@@ -892,6 +1094,288 @@ export default {
       }
     },
 
+    // =====================================================================
+    // REFERENCIAS DEL GOOGLE SHEET
+    // =====================================================================
+    async cargarReferenciasSheet() {
+      if (!this.ingreso) {
+        return;
+      }
+      this.cargandoSheet = true;
+      this.errorSheet = '';
+      try {
+        const response = await axios.get('/ingresos-conciliados/listar-pedimentos', {
+          params: {
+            sucursal: this.ingreso.sucursal_origen,
+            es_transportactics: this.tipo === 'transportactics',
+            es_intshipperts: this.tipo === 'intshipperts'
+          }
+        });
+        this.referenciasSheet = Array.isArray(response.data) ? response.data : [];
+      } catch (error) {
+        console.error('No se pudo cargar la lista del Sheet', error);
+        this.referenciasSheet = [];
+        this.errorSheet = (error.response && error.response.data && error.response.data.error)
+          ? error.response.data.error
+          : 'No se pudieron cargar las referencias del Sheet.';
+      } finally {
+        this.cargandoSheet = false;
+      }
+    },
+
+    textoComparable(texto) {
+      return String(texto || '')
+        .toUpperCase()
+        .normalize('NFD').replace(/[̀-ͯ]/g, '')
+        .replace(/[^A-Z0-9 ]/g, ' ')
+        .replace(/\b(SA|DE|CV|S|A|C|V|RL|SAPI|SC|THE|INC|LLC)\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    },
+
+    // El cliente del Sheet coincide con el del ingreso (contiene o primeras dos palabras iguales)
+    coincideCliente(clienteSheet) {
+      const a = this.textoComparable(clienteSheet);
+      const b = this.textoComparable(this.ingreso ? this.ingreso.cliente_nombre : '');
+      if (!a || !b) {
+        return false;
+      }
+      if (a.includes(b) || b.includes(a)) {
+        return true;
+      }
+      const pa = a.split(' ').slice(0, 2).join(' ');
+      const pb = b.split(' ').slice(0, 2).join(' ');
+      return pa.length >= 4 && pa === pb;
+    },
+
+    valorReferencia(fila) {
+      const texto = String(fila.referencia || '').trim();
+      return texto ? { label: texto } : null;
+    },
+
+    // Texto libre (Enter): se guarda tal cual, sin buscar montos
+    referenciaManual(fila, texto) {
+      const limpio = String(texto || '').trim();
+      if (!limpio) {
+        return;
+      }
+      fila.referencia = limpio;
+      fila._infoSheet = '';
+      fila._infoSheetError = false;
+    },
+
+    // Pedimento a buscar en buscar-sheet (misma idea que ModalNuevoIngreso)
+    terminoBusqueda(opcion) {
+      if (opcion.pedimento && /\d{6,8}/.test(String(opcion.pedimento))) {
+        return String(opcion.pedimento).trim();
+      }
+      const texto = String(opcion.label || '');
+      const conPatente = texto.match(/\d{4}\s*[-_/\s]\s*(\d{7})/);
+      if (conPatente) {
+        return conPatente[1];
+      }
+      const siete = texto.match(/\b\d{7}\b/);
+      if (siete) {
+        return siete[0];
+      }
+      return String(opcion.folio_sc || opcion.pedimento || texto).trim();
+    },
+
+    sucursalBusqueda() {
+      let s = String(this.ingreso.sucursal_origen || '').toUpperCase();
+      if (this.tipo === 'transportactics' && !s.includes('TRANSPORTACTIC')) {
+        s = s.replace(' IMPO', '').replace(' EXPO', '').trim() + ' TRANSPORTACTICS';
+      } else if (this.tipo === 'intshipperts' && !s.includes('INTSHIPPERT')) {
+        s = s.replace(' IMPO', '').replace(' EXPO', '').trim() + ' INTSHIPPERTS';
+      }
+      return s;
+    },
+
+    async seleccionarReferencia(fila, opcion) {
+      if (!opcion || opcion.isTag) {
+        return;
+      }
+      const etiqueta = String(opcion.label || '').trim();
+      const repetida = this.filas.some(f => f !== fila && String(f.referencia || '').trim().toUpperCase() === etiqueta.toUpperCase());
+      if (repetida) {
+        Swal.fire('Referencia repetida', `"${etiqueta}" ya está en el desglose.`, 'warning');
+        return;
+      }
+
+      fila.referencia = etiqueta;
+      fila._buscando = true;
+      fila._infoSheet = this.esManzanillo ? 'Buscando operación y folio…' : 'Buscando montos y folio…';
+      fila._infoSheetError = false;
+
+      try {
+        const response = await axios.post('/ingresos-conciliados/buscar-sheet', {
+          pedimentos: [this.terminoBusqueda(opcion)],
+          sucursal: this.sucursalBusqueda(),
+          tipo_comprobante: ['CFDI', 'NOTA CARGO'],
+          ingreso_id: this.ingreso.id,
+          cliente: this.ingreso.cliente_nombre || opcion.cliente || null
+        });
+        this.aplicarResultadoSheet(fila, response.data || {}, opcion);
+      } catch (error) {
+        console.error('Error buscando la referencia en el Sheet', error);
+        fila._infoSheetError = true;
+        fila._infoSheet = (error.response && error.response.data && error.response.data.error)
+          ? error.response.data.error + (this.esManzanillo ? '' : ' Captura los montos a mano.')
+          : (this.esManzanillo ? 'No se pudo vincular la operación.' : 'No se pudieron obtener los montos. Captura los montos a mano.');
+      } finally {
+        fila._buscando = false;
+      }
+    },
+
+    // Folio de la factura / nota de cargo: el de la operación, luego folio_sc, luego el de la opción
+    folioDeResultado(op, datos, opcion) {
+      const limpiar = v => String(v || '').replace(/[^0-9]/g, '').replace(/^0+/, '');
+      const candidatos = [
+        op && op.folio_factura,
+        op && op.folio,
+        String(datos.folio_sc || '').split(',')[0],
+        opcion.folio_sc
+      ];
+      for (const c of candidatos) {
+        const folio = limpiar(c);
+        // 7 dígitos es un pedimento, no un folio
+        if (folio && folio.length !== 7) {
+          return folio;
+        }
+      }
+      return '';
+    },
+
+    // Llena los montos de un renglón con lo que devolvió buscar-sheet (sucursales distintas a Manzanillo)
+    llenarMontos(fila, fuente, conHonorariosNetos) {
+      const claves = this.conceptos.map(c => c.key).filter(k => k !== 'monto_cfdi');
+      claves.forEach(clave => {
+        if (fuente[clave] !== undefined && fuente[clave] !== null) {
+          fila[clave] = this.redondear(this.aNumero(fuente[clave]));
+        }
+      });
+
+      if (this.tipo === 'transportactics') {
+        fila.flete = this.redondear(this.aNumero(fuente.flete || fuente.honorarios || fuente.monto_cfdi));
+        fila.monto_cfdi = fila.flete;
+      } else if (this.tipo !== 'intshipperts') {
+        const honorarios = conHonorariosNetos
+          ? fuente.honorarios
+          : (fuente.monto_cfdi !== undefined ? fuente.monto_cfdi : fuente.honorarios);
+        fila.monto_cfdi = this.redondear(this.aNumero(honorarios));
+      }
+
+      CAMPOS_TEXTO.forEach(campo => {
+        if (fuente[campo]) {
+          fila[campo] = String(fuente[campo]);
+        }
+      });
+      if (Array.isArray(fuente.detalle_maniobras) && fuente.detalle_maniobras.length > 0) {
+        fila.detalle_maniobras = this.normalizarDetalle(fuente.detalle_maniobras);
+        this.sincronizarManiobras(fila);
+      }
+    },
+
+    // Manzanillo: solo vincula operación y folio (los montos se desglosan a mano del anticipo grande).
+    // Demás sucursales: además llena los montos de la operación.
+    aplicarResultadoSheet(fila, datos, opcion) {
+      const operaciones = Array.isArray(datos.operaciones) ? datos.operaciones : [];
+      const pedimentoBuscado = String(this.terminoBusqueda(opcion) || '').replace(/\D/g, '');
+
+      const vincular = (renglon, op) => {
+        renglon.operacion_id = op && op.id ? op.id : null;
+        renglon.operacion_type = op && op.id && op.type ? op.type : 'GENERICO';
+        renglon.pedimento = (op && op.pedimento) || opcion.pedimento || '';
+        renglon.folio_factura = this.folioDeResultado(op, datos, opcion);
+      };
+
+      const partes = [];
+
+      if (this.esManzanillo) {
+        // La operación que corresponde al pedimento de la referencia
+        const op = operaciones.find(o => pedimentoBuscado && String(o.pedimento || '').replace(/\D/g, '').endsWith(pedimentoBuscado))
+          || operaciones[0]
+          || null;
+        vincular(fila, op);
+      } else {
+        const primera = operaciones[0] || null;
+        vincular(fila, primera);
+
+        if (operaciones.length <= 1) {
+          // Una operación: totales de la búsqueda (honorarios ya sin lo abonado en otros ingresos)
+          this.llenarMontos(fila, datos, true);
+        } else {
+          // Varias operaciones en la misma referencia: un renglón por operación
+          this.llenarMontos(fila, primera, false);
+          const indice = this.filas.indexOf(fila);
+          operaciones.slice(1).forEach((op, i) => {
+            const extra = this.normalizarFila(null);
+            extra.referencia = `${opcion.label} (${op.pedimento || op.folio || i + 2})`;
+            vincular(extra, op);
+            this.llenarMontos(extra, op, false);
+            this.filas.splice(indice + 1 + i, 0, extra);
+          });
+          partes.push(`se agregaron ${operaciones.length - 1} renglón(es) más, uno por operación`);
+        }
+
+        const folio = fila.folio_factura;
+        const factura = (datos.facturas_honorarios || []).find(f => String(f.folio) === String(folio));
+        const nota = (datos.notas_cargo || []).find(n => String(n.folio) === String(folio));
+        if (factura) {
+          partes.push(`factura ${folio}: pendiente ${this.formatearDinero(factura.pendiente)}`);
+        }
+        if (nota) {
+          partes.push(`nota de cargo ${folio}: pendiente ${this.formatearDinero(nota.pendiente)}`);
+        }
+      }
+
+      partes.unshift(fila.operacion_id ? 'Operación vinculada' : 'No se encontró la operación en el sistema');
+      if (!fila.folio_factura) {
+        partes.push('sin folio de factura');
+      }
+      fila._infoSheetError = !fila.operacion_id || !fila.folio_factura;
+      fila._infoSheet = partes.join(' · ') + '.';
+    },
+
+    // Estado para saber si hay cambios sin guardar (renglones + check de desglose de anticipo)
+    estadoComparable() {
+      return JSON.stringify({ filas: this.serializar(), desglose_anticipo: this.desgloseAnticipo });
+    },
+
+    hoy() {
+      const d = new Date();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return `${d.getFullYear()}-${mm}-${dd}`;
+    },
+
+    // Renglón con complemento ya generado: no se edita ni se borra
+    filaBloqueada(fila) {
+      return !!fila.complemento_pago_id;
+    },
+
+    // Renglón del anticipo grande (Manzanillo): referencia "ANTICIPO…" y sin operación vinculada
+    esFilaBolsa(fila) {
+      if (this.tipo !== 'manzanillo' || !this.desgloseAnticipo || !fila) {
+        return false;
+      }
+      if (fila._esBolsa) {
+        return true;
+      }
+      const sinOperacion = !fila.operacion_id || String(fila.operacion_type || '').toUpperCase().includes('GENERICO');
+      // Solo renglones ya guardados: así no se bloquea la referencia mientras se escribe
+      return sinOperacion && String(fila.referencia_original || '').toUpperCase().includes('ANTICIPO');
+    },
+
+    // Total de un renglón: conceptos del GPC + honorarios (monto_cfdi)
+    totalFila(fila) {
+      return this.redondear(this.totalGpcFila(fila) + this.aNumero(fila.monto_cfdi));
+    },
+
+    totalFilaSinAnticipo(fila) {
+      return this.redondear(this.totalFila(fila) - this.aNumero(fila.anticipo));
+    },
+
     monedaLinea(linea) {
       return linea.monedaFija || this.moneda;
     },
@@ -1009,7 +1493,8 @@ export default {
       try {
         const response = await axios.put(`/ingresos-conciliados/${this.ingresoId}/desglose`, {
           filas: datos,
-          recalcular_totales: this.recalcularTotales
+          recalcular_totales: this.recalcularTotales,
+          desglose_anticipo: this.esManzanillo ? this.desgloseAnticipo : false
         });
 
         Swal.fire({
@@ -1096,6 +1581,24 @@ export default {
 </script>
 
 <style scoped>
+.multiselect-referencia {
+  min-width: 260px;
+}
+.multiselect-referencia ::v-deep .multiselect__tags {
+  min-height: 42px;
+  border-color: #d1d5db;
+  border-radius: 0.375rem;
+  font-weight: 700;
+}
+.multiselect-referencia ::v-deep .multiselect__single,
+.multiselect-referencia ::v-deep .multiselect__input {
+  font-weight: 700;
+  color: #1f2937;
+}
+.multiselect-referencia ::v-deep .multiselect__content-wrapper {
+  min-width: 420px;
+  z-index: 60;
+}
 input[type=number]::-webkit-inner-spin-button,
 input[type=number]::-webkit-outer-spin-button {
   -webkit-appearance: none;

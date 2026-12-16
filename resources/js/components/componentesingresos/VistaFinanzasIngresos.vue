@@ -186,13 +186,23 @@
           <p class="text-lg text-gray-500 mt-3">Control de desglose financiero directo. Los montos se actualizan y
             calculan automáticamente.</p>
         </div>
-        <button @click="showModal = true"
-          class="bg-green-600 hover:bg-green-700 text-white px-8 py-4 rounded-lg text-xl font-bold flex items-center gap-3 shadow-sm transition-colors">
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path>
-          </svg>
-          Registrar Ingreso
-        </button>
+        <div class="flex items-center gap-3">
+          <button @click="abrirModalReporte"
+            class="bg-white hover:bg-gray-100 text-green-700 border border-green-600 px-6 py-4 rounded-lg text-xl font-bold flex items-center gap-3 shadow-sm transition-colors">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+            </svg>
+            Reporte Excel
+          </button>
+          <button @click="showModal = true"
+            class="bg-green-600 hover:bg-green-700 text-white px-8 py-4 rounded-lg text-xl font-bold flex items-center gap-3 shadow-sm transition-colors">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path>
+            </svg>
+            Registrar Ingreso
+          </button>
+        </div>
       </div>
 
       <!-- BARRA DE FILTROS INTERNOS DE INGRESOS -->
@@ -715,6 +725,41 @@
     <ModalDesgloseIngreso v-if="showModalDesglose && ingresoParaDesglose" :ingreso-id="ingresoParaDesglose.id"
       @close="showModalDesglose = false" @desglose-actualizado="onDesgloseActualizado" />
 
+    <!-- MODAL: REPORTE EXCEL DE INGRESOS -->
+    <div v-if="reporte.abierto" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-6"
+      @click.self="cerrarModalReporte">
+      <div class="bg-white rounded-xl shadow-2xl w-full max-w-lg">
+        <div class="px-6 py-5 rounded-t-xl flex items-center justify-between" style="background-color: #2A3A4D;">
+          <h3 class="text-xl font-black text-white">Reporte de ingresos en Excel</h3>
+          <button type="button" @click="cerrarModalReporte"
+            class="text-gray-300 hover:text-white text-2xl leading-none">&times;</button>
+        </div>
+
+        <div class="px-6 py-5 space-y-4">
+          <div>
+            <label class="block text-sm font-bold text-gray-500 uppercase mb-2">Rango de fechas</label>
+            <VueCtkDateTimePicker v-model="reporte.rango" format="YYYY-MM-DD" formatted="YYYY-MM-DD"
+              :range="true" :only-date="true" :no-shortcuts="false" :auto-close="true"
+              color="#1d4ed8" button-color="#1d4ed8" label="Selecciona inicio y fin"
+              class="custom-filter-datepicker" />
+            <p class="text-sm text-gray-400 mt-2">Para un solo día, elige la misma fecha como inicio y fin.</p>
+          </div>
+
+          <div v-if="periodoReporte" class="px-4 py-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 font-semibold">
+            {{ periodoReporte }}
+          </div>
+        </div>
+
+        <div class="px-6 py-4 border-t border-gray-200 flex justify-end gap-3">
+          <button type="button" @click="cerrarModalReporte"
+            class="px-5 py-2.5 rounded-lg border border-gray-300 font-bold text-gray-600 hover:bg-gray-50">Cancelar</button>
+          <button type="button" @click="descargarReporteExcel" :disabled="!fechasReporte || reporte.descargando"
+            class="px-5 py-2.5 rounded-lg bg-green-600 hover:bg-green-700 text-white font-bold disabled:opacity-50">
+            {{ reporte.descargando ? 'Generando…' : 'Descargar Excel' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -791,6 +836,12 @@ export default {
         { id: 'LIQUIDADA', label: 'Liquidadas' },
         { id: 'TODAS', label: 'Todas' }
       ],
+
+      reporte: {
+        abierto: false,
+        descargando: false,
+        rango: null
+      },
 
       sucursalesBase: [],
       filtroSucursalActiva: 'Todas',
@@ -894,6 +945,24 @@ export default {
       const lista = Array.isArray(this.saldosData) ? this.saldosData : [];
       const conceptos = lista.map(s => String(s.concepto || '').trim()).filter(Boolean);
       return ['Todos', ...new Set(conceptos)];
+    },
+
+    // { inicio, fin } según el modo elegido; null si aún no hay fecha
+    fechasReporte() {
+      const rango = this.reporte.rango;
+      if (!rango || !rango.start) {
+        return null;
+      }
+      const inicio = String(rango.start).substring(0, 10);
+      const fin = rango.end ? String(rango.end).substring(0, 10) : inicio;
+      return inicio <= fin ? { inicio, fin } : { inicio: fin, fin: inicio };
+    },
+    periodoReporte() {
+      if (!this.fechasReporte) {
+        return '';
+      }
+      const { inicio, fin } = this.fechasReporte;
+      return inicio === fin ? `Reporte del ${inicio}` : `Reporte del ${inicio} al ${fin}`;
     },
 
     // KPIs
@@ -1155,6 +1224,67 @@ export default {
         console.error("Error cargando ingresos", error);
       } finally {
         this.cargandoRegistros = false;
+      }
+    },
+
+    abrirModalReporte() {
+      const hoy = new Date();
+      const fecha = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+      this.reporte.rango = { start: fecha, end: fecha };
+      this.reporte.abierto = true;
+    },
+
+    cerrarModalReporte() {
+      if (this.reporte.descargando) {
+        return;
+      }
+      this.reporte.abierto = false;
+    },
+
+    async descargarReporteExcel() {
+      if (!this.fechasReporte) {
+        return Swal.fire('Atención', 'Selecciona el rango de fechas del reporte.', 'warning');
+      }
+
+      const { inicio, fin } = this.fechasReporte;
+      this.reporte.descargando = true;
+
+      try {
+        const response = await axios.get('/ingresos-conciliados/reporte-excel', {
+          params: { fecha_inicio: inicio, fecha_fin: fin },
+          responseType: 'blob'
+        });
+
+        // Nombre del archivo que manda el backend; si no viene, uno propio
+        let nombre = inicio === fin ? `Reporte_Ingresos_${inicio}.xlsx` : `Reporte_Ingresos_${inicio}_al_${fin}.xlsx`;
+        const disposicion = response.headers['content-disposition'] || '';
+        const coincidencia = disposicion.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+        if (coincidencia) {
+          nombre = decodeURIComponent(coincidencia[1]);
+        }
+
+        const url = window.URL.createObjectURL(new Blob([response.data]));
+        const enlace = document.createElement('a');
+        enlace.href = url;
+        enlace.setAttribute('download', nombre);
+        document.body.appendChild(enlace);
+        enlace.click();
+        enlace.remove();
+        window.URL.revokeObjectURL(url);
+
+        this.reporte.abierto = false;
+      } catch (error) {
+        let mensaje = 'No se pudo generar el reporte.';
+        // Con responseType blob, el error JSON del backend también llega como Blob
+        if (error.response && error.response.data instanceof Blob) {
+          try {
+            const json = JSON.parse(await error.response.data.text());
+            mensaje = json.error || json.message || mensaje;
+          } catch (e) { /* no era JSON */ }
+        }
+        Swal.fire('Reporte', mensaje, error.response && error.response.status === 404 ? 'info' : 'error');
+      } finally {
+        this.reporte.descargando = false;
       }
     },
 
