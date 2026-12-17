@@ -57,6 +57,48 @@ class AuditoriaImpuestosController extends Controller
         'Reprogramacion',
     ];
 
+    /**
+     * GPC MARÍTIMO: sucursales que llenan el mismo GPC (mismo Apps Script y mismo spreadsheet),
+     * cada una en su propia hoja. D PAGOS y los anticipos se leen de las mismas hojas para todas.
+     *   codigo de tarea => [id de sucursal, patente, hoja del GPC, nombre]
+     * CONFIRMAR el código de Ensenada (ENS) y Altamira (ALT) en auditoria_tareas.sucursal.
+     */
+    const SUCURSALES_GPC_MARITIMO = [
+        'ZLO' => ['id' => 5,  'patente' => '3711', 'hoja' => 'ZLO',      'nombre' => 'Manzanillo'],
+        'VRZ' => ['id' => 12, 'patente' => '3329', 'hoja' => 'VERACRUZ', 'nombre' => 'Veracruz'],
+        'ENS' => ['id' => 13, 'patente' => '1335', 'hoja' => 'ENSENADA', 'nombre' => 'Ensenada'],
+        'ALT' => ['id' => 14, 'patente' => '1918', 'hoja' => 'ALTAMIRA', 'nombre' => 'Altamira'],
+    ];
+
+    /** ¿El código de sucursal (ZLO, VRZ, ENS, ALT) pertenece al GPC Marítimo? */
+    private function esSucursalMaritima($codigo): bool
+    {
+        return isset(self::SUCURSALES_GPC_MARITIMO[strtoupper(trim((string) $codigo))]);
+    }
+
+    /**
+     * Código marítimo de la tarea. Las tareas de Santander sin sucursal marítima
+     * (las de siempre de Manzanillo) se tratan como ZLO.
+     */
+    private function codigoMaritimoDeTarea($tarea): string
+    {
+        $codigo = strtoupper(trim((string) ($tarea->sucursal ?? '')));
+        return $this->esSucursalMaritima($codigo) ? $codigo : 'ZLO';
+    }
+
+    /** Hoja del GPC Marítimo donde se escribe la tarea (ZLO, VERACRUZ, ENSENADA, ALTAMIRA) */
+    private function hojaGpcDeTarea($tarea): string
+    {
+        return self::SUCURSALES_GPC_MARITIMO[$this->codigoMaritimoDeTarea($tarea)]['hoja'];
+    }
+
+    /** ¿La tarea llena el GPC Marítimo? (sucursal marítima o estado de cuenta Santander) */
+    private function esTareaGpcMaritimo($tarea): bool
+    {
+        return $this->esSucursalMaritima($tarea->sucursal ?? '')
+            || strtoupper((string) ($tarea->banco ?? '')) === 'SANTANDER';
+    }
+
     public function index(Request $request)
     {
         if ($request->wantsJson()) {
@@ -217,7 +259,9 @@ class AuditoriaImpuestosController extends Controller
                 4 => 1038, //MEXICALI, MXL
                 5 => 3711, //MANZANILLO, ZLO
                 11 => 3577, //REYNOSA, NL, LAR, LDO
-                12 => 1864, //VERACRUZ, ZLO
+                12 => self::SUCURSALES_GPC_MARITIMO['VRZ']['patente'], //VERACRUZ, GPC MARÍTIMO
+                13 => self::SUCURSALES_GPC_MARITIMO['ENS']['patente'], //ENSENADA, GPC MARÍTIMO
+                14 => self::SUCURSALES_GPC_MARITIMO['ALT']['patente'], //ALTAMIRA, GPC MARÍTIMO
             ];
             $sucursalId = $filters['sucursal_id'] ?? null;
             $patenteSucursal = ($sucursalId && $sucursalId !== 'todos') ? ($sucursalesDiccionario[$sucursalId] ?? null) : null;
@@ -563,6 +607,9 @@ class AuditoriaImpuestosController extends Controller
                 "Reynosa" => "REY",
                 "Mexicali" => "MXL",
                 "Manzanillo" => "ZLO",
+                "Veracruz" => "VRZ",
+                "Ensenada" => "ENS",
+                "Altamira" => "ALT",
             ];
             $serieSucursal = $sucursalesDiccionario[$nombreSucursal['nombre']];
             $fileName = "RDI_{$serieSucursal}{$fecha}.xlsx";
@@ -582,7 +629,7 @@ class AuditoriaImpuestosController extends Controller
      */
     public function getSucursales()
     {
-        return response()->json(Sucursales::select('id', 'nombre')->whereIn('id', [1, 2, 3, 4, 5, 11, 12])->get());
+        return response()->json(Sucursales::select('id', 'nombre')->whereIn('id', [1, 2, 3, 4, 5, 11, 12, 13, 14])->get());
     }
 
 
@@ -634,6 +681,9 @@ class AuditoriaImpuestosController extends Controller
             "Reynosa" => "REY",
             "Mexicali" => "MXL",
             "Manzanillo" => "ZLO",
+            "Veracruz" => "VRZ",
+            "Ensenada" => "ENS",
+            "Altamira" => "ALT",
         ];
         $serieSucursal = isset($sucursalesDiccionario[$sucursalNombre]) ? $sucursalesDiccionario[$sucursalNombre] : null;
         $tareas = AuditoriaTareas::query()
@@ -945,7 +995,8 @@ class AuditoriaImpuestosController extends Controller
             $sucursalesDic = [
                 'NOG' => [1, 3711], 'TIJ' => [2, 3849], 'NL'  => [3, 3711], 
                 'MXL' => [4, 1038], 'ZLO' => [5, 3711], 'REY' => [11, 3577], 
-                'VRZ' => [12, 1864]
+                'VRZ' => [12, self::SUCURSALES_GPC_MARITIMO['VRZ']['patente']],
+                'ENS' => [13, self::SUCURSALES_GPC_MARITIMO['ENS']['patente']], 'ALT' => [14, self::SUCURSALES_GPC_MARITIMO['ALT']['patente']]
             ];
             $sucInfo = $sucursalesDic[$sucursal] ?? [1, 3711];
 
@@ -1128,7 +1179,8 @@ class AuditoriaImpuestosController extends Controller
             $sucursalesDic = [
                 'NOG' => [1, 3711], 'TIJ' => [2, 3849], 'NL'  => [3, 3711],
                 'MXL' => [4, 1038], 'ZLO' => [5, 3711], 'REY' => [11, 3577],
-                'VRZ' => [12, 1864]
+                'VRZ' => [12, self::SUCURSALES_GPC_MARITIMO['VRZ']['patente']],
+                'ENS' => [13, self::SUCURSALES_GPC_MARITIMO['ENS']['patente']], 'ALT' => [14, self::SUCURSALES_GPC_MARITIMO['ALT']['patente']]
             ];
             $sucInfo = $sucursalesDic[$tarea->sucursal] ?? [1, 3711];
  
@@ -1254,8 +1306,8 @@ class AuditoriaImpuestosController extends Controller
             return ['code' => 1, 'message' => new \Exception("Tarea no válida.")];
         }
 
-        if (strtoupper($tarea->banco) !== 'SANTANDER') {
-            return ['code' => 0, 'message' => 'Omitido (No es Santander)'];
+        if (!$this->esTareaGpcMaritimo($tarea)) {
+            return ['code' => 0, 'message' => 'Omitido (No es del GPC Marítimo)'];
         }
 
         try {
@@ -1264,7 +1316,7 @@ class AuditoriaImpuestosController extends Controller
                 ? "https://docs.google.com/spreadsheets/d/1FvhWp2AeOyoiv1KIrmQNOKf9ZoDRy5L7HVd5FcRQBio/gviz/tq?tqx=out:csv&_cb=" . time()
                 : "https://docs.google.com/spreadsheets/d/1yOcPGlvycRBCg5KpWs5-b8EmLQrUNPgh4aqurXQT1Uo/gviz/tq?tqx=out:csv&_cb=" . time();
             
-            $csvUrlZLO = $urlBase . "&sheet=ZLO";
+            $csvUrlZLO = $urlBase . "&sheet=" . rawurlencode($this->hojaGpcDeTarea($tarea));
             $responseZLO = Http::withoutVerifying()->timeout(60)->get($csvUrlZLO);
             
             $diccionarioNombresSheet = [];
@@ -1293,7 +1345,8 @@ class AuditoriaImpuestosController extends Controller
             $sucursalesDic = [
                 'NOG' => [1, 3711], 'TIJ' => [2, 3849], 'NL'  => [3, 3711],
                 'MXL' => [4, 1038], 'ZLO' => [5, 3711], 'REY' => [11, 3577], 
-                'VRZ' => [12, 1864]
+                'VRZ' => [12, self::SUCURSALES_GPC_MARITIMO['VRZ']['patente']],
+                'ENS' => [13, self::SUCURSALES_GPC_MARITIMO['ENS']['patente']], 'ALT' => [14, self::SUCURSALES_GPC_MARITIMO['ALT']['patente']]
             ];
             $sucInfo = $sucursalesDic[$tarea->sucursal] ?? [1, 3711];
             
@@ -1416,7 +1469,7 @@ class AuditoriaImpuestosController extends Controller
                     $totalPaquetes = count($paquetes);
                     $esUltimo = ($numeroPaquete === $totalPaquetes);
 
-                    $this->enviarDatosAGoogleSheets($paquete, 'ZLO', 'ZLO', $esUltimo);
+                    $this->enviarDatosAGoogleSheets($paquete, $this->hojaGpcDeTarea($tarea), $this->codigoMaritimoDeTarea($tarea), $esUltimo);
                     sleep(2);
                 }
             }
@@ -1504,7 +1557,8 @@ class AuditoriaImpuestosController extends Controller
             }
 
             // 2. Seleccionamos el script correcto según la sucursal
-            $scriptUrl = ($sucursal === 'ZLO') ? $urlZLO : $urlOtros;
+            // GPC Marítimo (Manzanillo, Veracruz, Ensenada, Altamira) usa el mismo Apps Script
+            $scriptUrl = $this->esSucursalMaritima($sucursal) ? $urlZLO : $urlOtros;
 
             Log::info("Enviando " . count($datosParaEnviar) . " registros a GPC. Sucursal: $sucursal | Hoja: $hoja | Último: " . ($esUltimo ? 'sí' : 'no') . " | Entorno: " . app()->environment());
 
@@ -1586,7 +1640,9 @@ class AuditoriaImpuestosController extends Controller
                 'MXL' => [4, 1038], //MEXICALI, MXL
                 'ZLO' => [5, 3711], //MANZANILLO, ZLO
                 'REY' => [11, 3577], //REYNOSA, NL, LAR, LDO
-                'VRZ' => [12, 1864], //VERACRUZ, ZLO
+                'VRZ' => [12, self::SUCURSALES_GPC_MARITIMO['VRZ']['patente']], //VERACRUZ, GPC MARÍTIMO
+                'ENS' => [13, self::SUCURSALES_GPC_MARITIMO['ENS']['patente']], //ENSENADA, GPC MARÍTIMO
+                'ALT' => [14, self::SUCURSALES_GPC_MARITIMO['ALT']['patente']], //ALTAMIRA, GPC MARÍTIMO
             ];
             $patenteSucursal = $sucursalesDiccionario[$sucursal][1];
             $numeroSucursal = $sucursalesDiccionario[$sucursal][0];
@@ -2336,7 +2392,7 @@ class AuditoriaImpuestosController extends Controller
                                 if (!empty($pdfData['fecha'])) $datosLlc['fecha'] = $pdfData['fecha'];
                                 
                                 $nombreArchivo = basename($datosLlc['ruta_pdf']);
-                                if (preg_match('/(?:NOG|TIJ|NL|MXL|ZLO|REY|VRZ|ITK|FSSA)-?0*(\d+)/i', $nombreArchivo, $matchFolioArchivo)) {
+                                if (preg_match('/(?:NOG|TIJ|NL|MXL|ZLO|REY|VRZ|ENS|ALT|ITK|FSSA)-?0*(\d+)/i', $nombreArchivo, $matchFolioArchivo)) {
                                     $datosLlc['folio'] = $matchFolioArchivo[1]; 
                                 } elseif (!empty($pdfData['folio'])) {
                                     $datosLlc['folio'] = $pdfData['folio']; 
@@ -2687,7 +2743,7 @@ class AuditoriaImpuestosController extends Controller
                 ? "https://docs.google.com/spreadsheets/d/1FvhWp2AeOyoiv1KIrmQNOKf9ZoDRy5L7HVd5FcRQBio/gviz/tq?tqx=out:csv&_cb=" . time()
                 : "https://docs.google.com/spreadsheets/d/1yOcPGlvycRBCg5KpWs5-b8EmLQrUNPgh4aqurXQT1Uo/gviz/tq?tqx=out:csv&_cb=" . time();
             
-            $csvUrlZLO = $urlBase . "&sheet=ZLO";
+            $csvUrlZLO = $urlBase . "&sheet=" . rawurlencode($this->hojaGpcDeTarea($tarea));
             $responseZLO = Http::withoutVerifying()->timeout(60)->get($csvUrlZLO);
             
             $diccionarioNombresSheet = [];
@@ -2714,7 +2770,8 @@ class AuditoriaImpuestosController extends Controller
             $sucursalesDic = [
                 'NOG' => [1, 3711], 'TIJ' => [2, 3849], 'NL' => [3, 3711],
                 'MXL' => [4, 1038], 'ZLO' => [5, 3711], 'REY' => [11, 3577], 
-                'VRZ' => [12, 1864]
+                'VRZ' => [12, self::SUCURSALES_GPC_MARITIMO['VRZ']['patente']],
+                'ENS' => [13, self::SUCURSALES_GPC_MARITIMO['ENS']['patente']], 'ALT' => [14, self::SUCURSALES_GPC_MARITIMO['ALT']['patente']]
             ];
             $sucInfo = $sucursalesDic[$tarea->sucursal] ?? [1, 3711];
             
@@ -2856,7 +2913,7 @@ class AuditoriaImpuestosController extends Controller
                     $esUltimo = ($numeroPaquete === $totalPaquetes);
 
                     // Le pasamos la bandera a la función
-                    $this->enviarDatosAGoogleSheets($paquete, 'ZLO', 'ZLO', $esUltimo);
+                    $this->enviarDatosAGoogleSheets($paquete, $this->hojaGpcDeTarea($tarea), $this->codigoMaritimoDeTarea($tarea), $esUltimo);
 
                     sleep(2);
                 }
@@ -3856,8 +3913,8 @@ class AuditoriaImpuestosController extends Controller
             return ['code' => 1, 'message' => new \Exception("Tarea no válida.")];
         }
  
-        if (strtoupper($tarea->banco ?? '') !== 'SANTANDER' && strtoupper($tarea->sucursal ?? '') !== 'ZLO') {
-            return ['code' => 0, 'message' => 'Omitido (Logipuerto solo aplica a ZLO)'];
+        if (!$this->esTareaGpcMaritimo($tarea)) {
+            return ['code' => 0, 'message' => 'Omitido (Logipuerto solo aplica al GPC Marítimo)'];
         }
  
         Log::info("Tarea #{$tarea->id}: Iniciando envío de Logipuerto a GPC...");
@@ -4015,7 +4072,7 @@ class AuditoriaImpuestosController extends Controller
                 foreach ($paquetes as $idx => $paquete) {
                     $esUltimo = ($idx === count($paquetes) - 1);
                     try {
-                        $this->enviarDatosAGoogleSheets($paquete, 'ZLO', 'ZLO', $esUltimo);
+                        $this->enviarDatosAGoogleSheets($paquete, $this->hojaGpcDeTarea($tarea), $this->codigoMaritimoDeTarea($tarea), $esUltimo);
                         sleep(2);
                     } catch (\Throwable $e) {
                         Log::error("Error enviando Logipuerto a Sheets (Paquete " . ($idx + 1) . "): " . $e->getMessage());
@@ -4271,7 +4328,7 @@ class AuditoriaImpuestosController extends Controller
                 foreach ($paquetes as $idx => $paquete) {
                     $esUltimo = ($idx === count($paquetes) - 1);
                     try {
-                        $this->enviarDatosAGoogleSheets($paquete, 'ZLO', 'ZLO', $esUltimo);
+                        $this->enviarDatosAGoogleSheets($paquete, $this->hojaGpcDeTarea($tarea), $this->codigoMaritimoDeTarea($tarea), $esUltimo);
                         sleep(2);
                     } catch (\Throwable $e) {
                         Log::error("Error envío Almacenaje a Sheets (Paquete " . ($idx + 1) . "): " . $e->getMessage());
@@ -4332,7 +4389,7 @@ class AuditoriaImpuestosController extends Controller
                 $urlBase = "https://docs.google.com/spreadsheets/d/1yOcPGlvycRBCg5KpWs5-b8EmLQrUNPgh4aqurXQT1Uo/gviz/tq?tqx=out:csv&_cb=" . time();
             }
 
-            $csvUrlZLO = $urlBase . "&sheet=ZLO";
+            $csvUrlZLO = $urlBase . "&sheet=" . rawurlencode($this->hojaGpcDeTarea($tarea));
             $csvUrlALMAN = $urlBase . "&sheet=ALMAN";
 
             // ====================================================================
@@ -4711,7 +4768,7 @@ class AuditoriaImpuestosController extends Controller
                 $paquetes = array_chunk($almacenParaSheets, 20);
                 foreach ($paquetes as $idx => $paquete) {
                     $esUltimo = ($idx === count($paquetes) - 1);
-                    $this->enviarDatosAlmacenSpecializedWebhook($paquete, $esUltimo);
+                    $this->enviarDatosAlmacenSpecializedWebhook($paquete, $esUltimo, $this->hojaGpcDeTarea($tarea));
                     sleep(2); 
                 }
             }
@@ -4728,10 +4785,10 @@ class AuditoriaImpuestosController extends Controller
      * Envía un payload specialized de contenedor/monto a un nuevo webhook
      * en el Google Sheet de ZLO para que haga el cruce estadoful.
      */
-    private function enviarDatosAlmacenSpecializedWebhook(array $datosParaSheets, bool $esUltimo = true)
+    private function enviarDatosAlmacenSpecializedWebhook(array $datosParaSheets, bool $esUltimo = true, string $hoja = 'ZLO')
     {
         if ($this->modoVistaPrevia) {
-            $this->registrarEnvioVistaPrevia('alman', 'ZLO', $datosParaSheets, $esUltimo);
+            $this->registrarEnvioVistaPrevia('alman', $hoja, $datosParaSheets, $esUltimo);
             return;
         }
 
@@ -4743,7 +4800,7 @@ class AuditoriaImpuestosController extends Controller
 
         $payload = [
             'almacen_totals' => $datosParaSheets, 
-            'sheet_name'     => 'ZLO',
+            'sheet_name'     => $hoja,
             'es_ultimo'      => $esUltimo // <-- Es buena práctica pasarlo también aquí
         ];
 
@@ -4981,7 +5038,7 @@ class AuditoriaImpuestosController extends Controller
             $paquetes = array_chunk($payloadParaSheets, 10);
             foreach ($paquetes as $idx => $paquete) {
                 $esUltimo = ($idx === count($paquetes) - 1);
-                $this->enviarDatosTrasladoLocalSpecializedWebhook($paquete, $esUltimo);
+                $this->enviarDatosTrasladoLocalSpecializedWebhook($paquete, $esUltimo, $this->hojaGpcDeTarea($tarea));
                 sleep(2);
             }
 
@@ -5081,10 +5138,10 @@ class AuditoriaImpuestosController extends Controller
      * Envía un payload specialized de contenedor/monto/fecha a un nuevo webhook
      * en el Google Sheet de ZLO para que haga el cruce de Traslado Local.
      */
-    private function enviarDatosTrasladoLocalSpecializedWebhook(array $datosParaSheets, bool $esUltimo = true)
+    private function enviarDatosTrasladoLocalSpecializedWebhook(array $datosParaSheets, bool $esUltimo = true, string $hoja = 'ZLO')
     {
         if ($this->modoVistaPrevia) {
-            $this->registrarEnvioVistaPrevia('traslado', 'ZLO', $datosParaSheets, $esUltimo);
+            $this->registrarEnvioVistaPrevia('traslado', $hoja, $datosParaSheets, $esUltimo);
             return;
         }
 
@@ -5096,7 +5153,7 @@ class AuditoriaImpuestosController extends Controller
 
         $payload = [
             'traslado_totals' => $datosParaSheets,
-            'sheet_name'      => 'ZLO',
+            'sheet_name'      => $hoja,
             'es_ultimo'       => $esUltimo
         ];
 
@@ -5325,7 +5382,7 @@ class AuditoriaImpuestosController extends Controller
 
                 foreach ($paquetes as $idx => $paquete) {
                     $esUltimo = ($idx === count($paquetes) - 1);
-                    $this->enviarDatosAGoogleSheets($paquete, 'ZLO', 'ZLO', $esUltimo);
+                    $this->enviarDatosAGoogleSheets($paquete, $this->hojaGpcDeTarea($tarea), $this->codigoMaritimoDeTarea($tarea), $esUltimo);
                     sleep(1);
                 }
             }
@@ -5360,9 +5417,9 @@ class AuditoriaImpuestosController extends Controller
  
             $sucursalCod = $this->codigoSucursalPorId($operacion->sucursal);
  
-            // MANZANILLO: formato ZLO (tu método actual, renombrado)
-            if ($sucursalCod === 'ZLO') {
-                return $this->llenarGpcDirectoZLO($request);
+            // GPC MARÍTIMO (Manzanillo, Veracruz, Ensenada, Altamira): formato ZLO, cada una en su hoja
+            if ($this->esSucursalMaritima($sucursalCod)) {
+                return $this->llenarGpcDirectoZLO($request, $sucursalCod);
             }
  
             // DEMÁS SUCURSALES: formato multi-sucursal
@@ -5384,7 +5441,7 @@ class AuditoriaImpuestosController extends Controller
         }
     }
 
-    private function llenarGpcDirectoZLO(Request $request)
+    private function llenarGpcDirectoZLO(Request $request, string $sucursalCod = 'ZLO')
     {
         $request->validate([
             'id' => 'required',
@@ -5408,8 +5465,10 @@ class AuditoriaImpuestosController extends Controller
                 return response()->json(['code' => 1, 'message' => 'Operación no encontrada en la BD.']);
             }
 
-            $patenteZLO  = '3711';
-            $sucursalZLO = 5;
+            // Patente y número de sucursal de la sucursal marítima de la operación
+            $configMaritimo = self::SUCURSALES_GPC_MARITIMO[$sucursalCod] ?? self::SUCURSALES_GPC_MARITIMO['ZLO'];
+            $patenteZLO  = $configMaritimo['patente'];
+            $sucursalZLO = $configMaritimo['id'];
 
             // =========================================================
             // 1. PEDIMENTO CON LAS MISMAS REGLAS QUE EL COMANDO
@@ -5469,7 +5528,7 @@ class AuditoriaImpuestosController extends Controller
             // =========================================================
             $indices = $this->construirIndiceFacturasParaMapeo(
                 collect([$numPedimento => ['id_operacion' => $idOperacionMapa, 'tipo' => $tipoMapa]]),
-                'ZLO'
+                $sucursalCod
             );
 
             // Alias por los 7 dígitos: algunos índices (Vacíos, Almacenaje) buscan solo por esa llave
@@ -5511,7 +5570,7 @@ class AuditoriaImpuestosController extends Controller
             $tareaDirecta = new AuditoriaTareas();
             $tareaDirecta->forceFill([
                 'status'                  => 'procesando',
-                'sucursal'                => 'ZLO',
+                'sucursal'                => $sucursalCod,
                 'banco'                   => 'SANTANDER',
                 'periodo_meses'           => 12,
                 'fecha_documento'         => now()->format('Y-m-d'),
@@ -5567,7 +5626,7 @@ class AuditoriaImpuestosController extends Controller
                 }
             }
  
-            $mensaje = "Pedimento {$pedimentoLimpio} enviado al GPC de Manzanillo.";
+            $mensaje = "Pedimento {$pedimentoLimpio} enviado al GPC Marítimo (hoja {$configMaritimo['hoja']}).";
             if (empty($contenedores)) {
                 $mensaje .= " La operación no tiene contenedor registrado, se omitieron ALMAN y Traslado Local.";
             }
@@ -5712,10 +5771,10 @@ class AuditoriaImpuestosController extends Controller
                         $this->enviarDatosAGoogleSheets($envio['datos'], $envio['hoja'], $envio['sucursal'] ?? 'ZLO', $envio['es_ultimo']);
                         break;
                     case 'alman':
-                        $this->enviarDatosAlmacenSpecializedWebhook($envio['datos'], $envio['es_ultimo']);
+                        $this->enviarDatosAlmacenSpecializedWebhook($envio['datos'], $envio['es_ultimo'], $envio['hoja'] ?? 'ZLO');
                         break;
                     case 'traslado':
-                        $this->enviarDatosTrasladoLocalSpecializedWebhook($envio['datos'], $envio['es_ultimo']);
+                        $this->enviarDatosTrasladoLocalSpecializedWebhook($envio['datos'], $envio['es_ultimo'], $envio['hoja'] ?? 'ZLO');
                         break;
                     case 'multi':
                         if (!$this->enviarDatosAGoogleSheetsMulti($envio['datos'], $envio['hoja'], $envio['es_ultimo'])) {
@@ -5786,7 +5845,7 @@ class AuditoriaImpuestosController extends Controller
         return [
             'canal'       => $canal,
             'origen'      => $origenes[$canal] ?? $canal,
-            'destino'     => ($canal === 'multi') ? $hoja : 'ZLO',
+            'destino'     => $hoja,
             'pedimento'   => (string) ($fila['pedimento'] ?? ''),
             'contenedor'  => (string) ($fila['contenedor'] ?? ''),
             'fecha'       => (string) ($fila['fecha'] ?? ''),
@@ -5811,6 +5870,8 @@ class AuditoriaImpuestosController extends Controller
             5  => 'ZLO', // MANZANILLO
             11 => 'REY', // REYNOSA
             12 => 'VRZ', // VERACRUZ
+            13 => 'ENS', // ENSENADA
+            14 => 'ALT', // ALTAMIRA
         ];
  
         return $diccionario[(int) $sucursalId] ?? null;
@@ -7703,8 +7764,8 @@ class AuditoriaImpuestosController extends Controller
             return ['code' => 1, 'message' => new \Exception("Tarea no válida.")];
         }
  
-        if (strtoupper($tarea->sucursal ?? '') !== 'ZLO') {
-            return ['code' => 0, 'message' => 'Omitido (Conceptos Extra solo aplica a ZLO)'];
+        if (!$this->esTareaGpcMaritimo($tarea)) {
+            return ['code' => 0, 'message' => 'Omitido (Conceptos Extra solo aplica al GPC Marítimo)'];
         }
  
         Log::info("Tarea #{$tarea->id}: Iniciando extracción de Conceptos Especiales ZLO para GPC...");
@@ -7871,7 +7932,7 @@ class AuditoriaImpuestosController extends Controller
                 foreach ($paquetes as $index => $paquete) {
                     $esUltimo = ($index === count($paquetes) - 1);
                     try {
-                        $this->enviarDatosAGoogleSheets($paquete, 'ZLO', 'ZLO', $esUltimo);
+                        $this->enviarDatosAGoogleSheets($paquete, $this->hojaGpcDeTarea($tarea), $this->codigoMaritimoDeTarea($tarea), $esUltimo);
                         sleep(2);
                     } catch (\Throwable $e) {
                         Log::error("Error enviando Conceptos Especiales ZLO (Paquete " . ($index + 1) . "): " . $e->getMessage());
@@ -8253,7 +8314,7 @@ class AuditoriaImpuestosController extends Controller
                     Log::info("Enviando paquete {$numeroPaquete} de {$totalPaquetes}...");
 
                     // Le pasamos la bandera a la función
-                    $this->enviarDatosAGoogleSheets($paquete, 'ZLO', 'ZLO', $esUltimo);
+                    $this->enviarDatosAGoogleSheets($paquete, $this->hojaGpcDeTarea($tarea), $this->codigoMaritimoDeTarea($tarea), $esUltimo);
 
                     sleep(2);
                 }
@@ -8574,28 +8635,28 @@ class AuditoriaImpuestosController extends Controller
             foreach ($mapaPedimentoAId as $pedimentoLimpio => $datosId) {
                 $pedimentoSucio = trim($datosId['num_pedimiento'] ?? '');
                 $listaFacturasManiobra = $indiceManiobras[$pedimentoSucio] ?? $indiceManiobras[$pedimentoLimpio] ?? [];
-
+ 
                 if (empty($listaFacturasManiobra)) {
                     continue;
                 }
-
+ 
                 $opId = $datosId['id_operacion'];
                 $tipoOp = ($datosId['tipo'] == 'Importacion') ? Importacion::class : Exportacion::class;
-
+ 
                 try {
                     $queryOp = ($tipoOp === Importacion::class) ? Importacion::with('cliente')->find($opId) : Exportacion::with('cliente')->find($opId);
                 } catch (\Throwable $e) {
                     Log::error("Error consultando BD (Terminales) para pedimento {$pedimentoLimpio}: " . $e->getMessage());
                     $queryOp = null;
                 }
-
+ 
                 $filasTemp = [];
                 $facturasVistas = [];
-
+ 
                 foreach ($listaFacturasManiobra as $datosManiobra) {
                     $rutaXml = $datosManiobra['path_xml_man'] ?? null;
                     $rutaPdf = $datosManiobra['path_pdf_man'] ?? null;
-
+ 
                     try {
                         $infoExtraccion = $this->extraerMontoYNaviera($rutaXml, $rutaPdf);
                     } catch (\Throwable $e) {
@@ -8604,11 +8665,11 @@ class AuditoriaImpuestosController extends Controller
                         ]);
                         continue;
                     }
-
+ 
                     if ($infoExtraccion['monto'] <= 0) {
                         continue;
                     }
-
+ 
                     try {
                         $numeroDeContenedores = $this->contarContenedoresUniversal($rutaXml, $rutaPdf);
                         $montoDividido = round($infoExtraccion['monto'] / max(1, $numeroDeContenedores), 2);
@@ -8616,7 +8677,7 @@ class AuditoriaImpuestosController extends Controller
                         Log::error("Error contando contenedores (Terminales) pedimento {$pedimentoLimpio}: " . $e->getMessage());
                         $montoDividido = $infoExtraccion['monto'];
                     }
-
+ 
                     // Factura repetida: mismo UUID / folio en el mismo pedimento
                     [$llave, $descripcion] = $this->llaveFactura($rutaXml, $rutaPdf, $montoDividido);
                     if (isset($facturasVistas[$llave])) {
@@ -8624,15 +8685,15 @@ class AuditoriaImpuestosController extends Controller
                         continue;
                     }
                     $facturasVistas[$llave] = true;
-
+ 
                     $indexActual = count($filasTemp);
-
+ 
                     if ($indexActual === 0 || $indexActual === 1) {
                         $conceptoNombre = 'Maniobras en Terminal';
                     } else {
                         $conceptoNombre = 'Maniobras en Terminal ' . ($indexActual + 1);
                     }
-
+ 
                     $filasTemp[] = [
                         'fecha'      => $infoExtraccion['fecha'],
                         'cliente'    => $queryOp ? optional($queryOp->cliente)->nombre : '',
@@ -8648,20 +8709,20 @@ class AuditoriaImpuestosController extends Controller
                     // Nota de crédito (UsoCFDI G02): monto en negativo y en rojo
                     $filasTemp[] = $this->ajustarNotaCredito(array_pop($filasTemp), $rutaXml, (string) $pedimentoLimpio);
                 }
-
+ 
                 foreach ($filasTemp as $filaFinal) {
                     $maniobrasParaSheets[] = $filaFinal;
                 }
             }
-
+ 
             if (!empty($maniobrasParaSheets)) {
                 Log::info("Terminales encontradas para enviar: " . count($maniobrasParaSheets));
                 $paquetes = array_chunk($maniobrasParaSheets, 50);
-
+ 
                 foreach ($paquetes as $idx => $paquete) {
                     $esUltimo = ($idx === count($paquetes) - 1);
                     try {
-                        $this->enviarDatosAGoogleSheets($paquete, 'ZLO', 'ZLO', $esUltimo);
+                        $this->enviarDatosAGoogleSheets($paquete, $this->hojaGpcDeTarea($tarea), $this->codigoMaritimoDeTarea($tarea), $esUltimo);
                         sleep(1);
                     } catch (\Throwable $e) {
                         Log::error("Error en envío de Terminales a Sheets (Paquete " . ($idx + 1) . "): " . $e->getMessage());
@@ -8671,7 +8732,7 @@ class AuditoriaImpuestosController extends Controller
             } else {
                 Log::warning("No se encontraron montos de Terminales para enviar.");
             }
-
+ 
             return ['code' => 0, 'message' => 'completado'];
         } catch (\Throwable $e) {
             Log::error("Error General en Terminales: " . $e->getMessage());
@@ -8915,61 +8976,61 @@ class AuditoriaImpuestosController extends Controller
     {
         gc_collect_cycles();
         $tarea = ($tareaId instanceof AuditoriaTareas) ? $tareaId : AuditoriaTareas::find($tareaId);
-
+ 
         if (!$tarea || $tarea->status !== 'procesando') {
             return ['code' => 1, 'message' => new \Exception("Tarea no válida.")];
         }
-
+ 
         Log::info("Tarea #{$tarea->id}: Iniciando extracción de Vacíos...");
-
+ 
         try {
             $rutaMapeo = $tarea->mapeo_completo_facturas;
             if (!$rutaMapeo || !Storage::exists($rutaMapeo)) {
                 return ['code' => 1, 'message' => new \Exception("No se encontró el archivo de mapeo universal.")];
             }
-
+ 
             $mapeadoFacturas = (array) json_decode(Storage::get($rutaMapeo), true);
             $mapaPedimentoAId = $mapeadoFacturas['pedimentos_totales'] ?? [];
             $indicesOperaciones = ($mapeadoFacturas['indices_importacion'] ?? []) + ($mapeadoFacturas['indices_exportacion'] ?? []);
-
+ 
             $indiceVacios = $this->construirIndiceOperacionesVacios($indicesOperaciones);
             Log::info("Vacíos: pedimentos con facturas de vacíos en el expediente: " . count($indiceVacios));
             $vaciosParaSheets = [];
-
+ 
             foreach ($mapaPedimentoAId as $pedimentoLimpio => $datosId) {
                 $listaFacturasVacio = $this->facturasDelPedimento($indiceVacios, $pedimentoLimpio, $datosId);
                 if (empty($listaFacturasVacio)) {
                     continue;
                 }
-
+ 
                 $opId = $datosId['id_operacion'];
                 $tipoOp = ($datosId['tipo'] == 'Importacion') ? Importacion::class : Exportacion::class;
-
+ 
                 try {
                     $queryOp = ($tipoOp === Importacion::class) ? Importacion::with('cliente')->find($opId) : Exportacion::with('cliente')->find($opId);
                 } catch (\Throwable $e) {
                     Log::error("Error consultando BD (Vacíos) pedimento {$pedimentoLimpio}: " . $e->getMessage());
                     $queryOp = null;
                 }
-
+ 
                 $filasTemp = [];
                 $facturasVistas = [];
-
+ 
                 foreach ($listaFacturasVacio as $datosVacio) {
                     $rutaXml = $datosVacio['ruta_xml'] ?? null;
                     $rutaPdf = $datosVacio['ruta_pdf'] ?? null;
-
+ 
                     try {
                         $infoExtraccion = $this->extraerMontoYNaviera($rutaXml, $rutaPdf);
                     } catch (\Throwable $e) {
                         Log::error("Error extracción de proveedor/monto (Vacíos) pedimento {$pedimentoLimpio}: " . $e->getMessage());
                         continue;
                     }
-
+ 
                     if ($infoExtraccion['monto'] <= 0) {
                         continue;
                     }
-
+ 
                     try {
                         $numeroDeContenedores = $this->contarContenedoresUniversal($rutaXml, $rutaPdf);
                         $montoDividido = round($infoExtraccion['monto'] / $numeroDeContenedores, 2);
@@ -8977,7 +9038,7 @@ class AuditoriaImpuestosController extends Controller
                         Log::error("Error dividiendo monto (Vacíos) pedimento {$pedimentoLimpio}: " . $e->getMessage());
                         $montoDividido = $infoExtraccion['monto'];
                     }
-
+ 
                     // Factura repetida: mismo UUID / folio en el mismo pedimento
                     [$llave, $descripcion] = $this->llaveFactura($rutaXml, $rutaPdf, $montoDividido);
                     if (isset($facturasVistas[$llave])) {
@@ -8985,15 +9046,15 @@ class AuditoriaImpuestosController extends Controller
                         continue;
                     }
                     $facturasVistas[$llave] = true;
-
+ 
                     $indexActual = count($filasTemp);
-
+ 
                     if ($indexActual === 0 || $indexActual === 1) {
                         $conceptoNombre = 'Maniobras de Vacios';
                     } else {
                         $conceptoNombre = 'Maniobras de Vacios ' . ($indexActual + 1);
                     }
-
+ 
                     $filasTemp[] = [
                         'fecha'      => $infoExtraccion['fecha'],
                         'cliente'    => $queryOp ? optional($queryOp->cliente)->nombre : '',
@@ -9009,19 +9070,19 @@ class AuditoriaImpuestosController extends Controller
                     // Nota de crédito (UsoCFDI G02): monto en negativo y en rojo
                     $filasTemp[] = $this->ajustarNotaCredito(array_pop($filasTemp), $rutaXml, (string) $pedimentoLimpio);
                 }
-
+ 
                 foreach ($filasTemp as $fila) {
                     $vaciosParaSheets[] = $fila;
                 }
             }
-
+ 
             if (!empty($vaciosParaSheets)) {
                 Log::info("Vacíos listos para enviar a GPC: " . count($vaciosParaSheets));
                 $paquetes = array_chunk($vaciosParaSheets, 50);
                 foreach ($paquetes as $index => $paquete) {
                     $esUltimo = ($index === count($paquetes) - 1);
                     try {
-                        $this->enviarDatosAGoogleSheets($paquete, 'ZLO', 'ZLO', $esUltimo);
+                        $this->enviarDatosAGoogleSheets($paquete, $this->hojaGpcDeTarea($tarea), $this->codigoMaritimoDeTarea($tarea), $esUltimo);
                         sleep(2);
                     } catch (\Throwable $e) {
                         Log::error("Error enviando lote Vacíos a Sheets (Paquete " . ($index + 1) . "): " . $e->getMessage());
@@ -9031,7 +9092,7 @@ class AuditoriaImpuestosController extends Controller
             } else {
                 Log::info("Vacíos: No se encontraron registros con monto para enviar a Sheets.");
             }
-
+ 
             return ['code' => 0, 'message' => 'completado'];
         } catch (\Throwable $e) {
             Log::error("Error General en Vacíos: " . $e->getMessage());

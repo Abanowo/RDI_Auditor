@@ -20,6 +20,10 @@
             Pedimento <span class="font-semibold text-gray-800">{{ operacion.pedimento }}</span>
             <span v-if="operacion.cliente"> de {{ operacion.cliente }}</span>
           </p>
+          <p v-if="hojasDestino.length" class="text-sm text-gray-600 mt-0.5">
+            Se escribirá en {{ hojasDestino.length > 1 ? "las hojas" : "la hoja" }}
+            <span class="font-semibold text-gray-800">{{ hojasDestino.join(", ") }}</span>
+          </p>
         </div>
         <button
           type="button"
@@ -225,6 +229,17 @@ export default {
   computed: {
     avisos() {
       return (this.preview && this.preview.avisos) || [];
+    },
+
+    // Hojas del GPC donde se escribirá (ZLO, VERACRUZ, ENSENADA, ALTAMIRA o la pestaña multi-sucursal)
+    hojasDestino() {
+      const hojas = [];
+      ((this.preview && this.preview.filas) || []).forEach((fila) => {
+        if (fila.destino && hojas.indexOf(fila.destino) === -1) {
+          hojas.push(fila.destino);
+        }
+      });
+      return hojas;
     },
 
     resumen() {

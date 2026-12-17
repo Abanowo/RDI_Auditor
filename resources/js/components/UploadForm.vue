@@ -96,6 +96,9 @@
             {{ sucursal.text }}
           </option>
         </select>
+        <p v-if="esSucursalMaritima" class="mt-1 text-xs text-gray-500">
+          Se llenará en la hoja {{ hojaGpcMaritimo }} del GPC Marítimo.
+        </p>
       </div>
 
       <div>
@@ -167,6 +170,9 @@ export default {
         { text: "Reynosa", value: "REY" },
         { text: "Mexicali", value: "MXL" },
         { text: "Manzanillo", value: "ZLO" },
+        { text: "Veracruz", value: "VRZ" },
+        { text: "Ensenada", value: "ENS" },
+        { text: "Altamira", value: "ALT" },
       ],
 
       // 3. Para manejar errores y notificaciones
@@ -181,6 +187,14 @@ export default {
      * Esta propiedad computada devuelve una lista de bancos
      * que depende de la sucursal seleccionada.
      */
+
+    // Manzanillo, Veracruz, Ensenada y Altamira llenan el GPC Marítimo, cada una en su hoja
+    esSucursalMaritima() {
+      return ["ZLO", "VRZ", "ENS", "ALT"].includes(this.selectedSucursal);
+    },
+    hojaGpcMaritimo() {
+      return { ZLO: "ZLO", VRZ: "VERACRUZ", ENS: "ENSENADA", ALT: "ALTAMIRA" }[this.selectedSucursal] || "";
+    },
 
     isFormValid() {
       return !!(this.selectedFile && this.selectedBank && this.selectedSucursal);

@@ -69,10 +69,10 @@ class ProcesarAuditoriaCompleta extends Command
             // BLOQUE 2: INSERCIÓN EN GOOGLE SHEETS (GPC)
             // ====================================================================
 
-            // Validamos contra 'ZLO' o 'Manzanillo' dependiendo de cómo lo guardes
-            if (strtoupper($tarea->sucursal) === 'ZLO' || strtoupper($tarea->sucursal) === 'MANZANILLO') {
-                $this->info("--- INICIANDO INSERCIONES EN GPC (ZLO DETECTADO) ---");
-                Log::info("Sucursal ZLO detectada. Ejecutando métodos de inserción a GPC...");
+            // GPC MARÍTIMO: Manzanillo, Veracruz, Ensenada y Altamira (cada una en su hoja)
+            if ($this->esGpcMaritimo($tarea)) {
+                $this->info("--- INICIANDO INSERCIONES EN GPC MARÍTIMO ({$tarea->sucursal}) ---");
+                Log::info("Sucursal {$tarea->sucursal} del GPC Marítimo. Ejecutando métodos de inserción a GPC...");
 
                 // 9. IMPUESTOS A GPC (Con validación interna de Santander)
                 gc_collect_cycles();
@@ -245,7 +245,7 @@ class ProcesarAuditoriaCompleta extends Command
             // ====================================================================
             // BLOQUE 4: INSERCIÓN EN GPC MULTI-SUCURSAL (DESPUÉS DEL CORREO)
             // ====================================================================
-            if (strtoupper($tarea->sucursal) !== 'ZLO' && strtoupper($tarea->sucursal) !== 'MANZANILLO') {
+            if (!$this->esGpcMaritimo($tarea)) {
                 gc_collect_cycles();
                 $this->info("--- INICIANDO INSERCIONES EN GPC MULTI-SUCURSAL ---");
                 Log::info("Enviando datos al nuevo Google Sheet de sucursales (POST-CORREO)...");
@@ -286,5 +286,14 @@ class ProcesarAuditoriaCompleta extends Command
         }
 
         return 0;
+    }
+
+    /**
+     * Sucursales que llenan el GPC Marítimo (mismos conceptos que Manzanillo, cada una en su hoja).
+     * Deben coincidir con AuditoriaImpuestosController::SUCURSALES_GPC_MARITIMO.
+     */
+    private function esGpcMaritimo($tarea): bool
+    {
+        return in_array(strtoupper(trim((string) $tarea->sucursal)), ['ZLO', 'MANZANILLO', 'VRZ', 'ENS', 'ALT'], true);
     }
 }
