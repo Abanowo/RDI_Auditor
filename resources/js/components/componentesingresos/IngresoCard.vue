@@ -214,22 +214,11 @@
                             d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path>
                     </svg>
                 </button>
+                <!-- Editar: todo se edita desde el desglose por operación (ModalEditarIngreso ya no se usa).
+                     Con complemento timbrado el desglose bloquea solo los honorarios. -->
                 <button @click="$emit('ver-desglose', item)"
-                    class="text-purple-600 bg-purple-100 hover:bg-purple-200 p-2.5 rounded-lg transition-colors"
-                    title="Ver desglose por operación">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                            d="M4 6h16M4 10h16M4 14h16M4 18h16"></path>
-                    </svg>
-                </button>
-                <button @click="$emit('editar', item)" :disabled="item.timbrado || item.estado_envio === 'ENVIADO'"
-                    :class="[
-                        'p-2.5 rounded-lg transition-colors',
-                        item.timbrado || item.estado_envio === 'ENVIADO'
-                            ? 'text-gray-400 bg-gray-100 cursor-not-allowed'
-                            : 'text-indigo-600 hover:text-white bg-indigo-100 hover:bg-indigo-500'
-                    ]"
-                    :title="(item.timbrado || item.estado_envio === 'ENVIADO') ? 'Inhabilitado: El ingreso ya fue timbrado' : 'Editar Fila'">
+                    class="p-2.5 rounded-lg transition-colors text-indigo-600 hover:text-white bg-indigo-100 hover:bg-indigo-500"
+                    :title="(item.timbrado || item.estado_envio === 'ENVIADO') ? 'Editar ingreso (honorarios bloqueados: complemento timbrado)' : 'Editar ingreso y desglose'">
                     <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                             d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z">

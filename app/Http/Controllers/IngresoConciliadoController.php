@@ -3822,19 +3822,24 @@ class IngresoConciliadoController extends Controller
         return Excel::download(new IngresosMensualesExport($inicio, $fin), $nombreArchivo);
     }
 
+    /**
+     * Desglose de un ingreso. Ya no se bloquea completo: si su complemento está timbrado
+     * solo se bloquean los honorarios (la factura que salda el REP).
+     */
     public function verDesglose($id)
     {
         try {
             $ingreso = $this->obtenerIngresoParaDesglose($id);
- 
+
             $filas = $this->obtenerFilasDesglose($ingreso->id);
- 
+
             return response()->json([
-                'ingreso'   => $ingreso,
-                'tipo'      => $this->detectarTipoDesglose($ingreso->sucursal_origen, $ingreso->cliente_nombre),
-                'bloqueado' => $this->ingresoBloqueado($ingreso),
-                'moneda'    => $this->detectarMonedaIngreso($ingreso->banco_receptor),
-                'filas'     => $filas,
+                'ingreso'               => $ingreso,
+                'tipo'                  => $this->detectarTipoDesglose($ingreso->sucursal_origen, $ingreso->cliente_nombre),
+                'bloqueado'             => $this->ingresoBloqueado($ingreso),
+                'honorarios_bloqueados' => $this->honorariosBloqueados($ingreso),
+                'moneda'                => $this->detectarMonedaIngreso($ingreso->banco_receptor),
+                'filas'                 => $filas,
             ]);
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
             return response()->json(['error' => 'El ingreso solicitado no existe.'], 404);
@@ -3842,6 +3847,34 @@ class IngresoConciliadoController extends Controller
             Log::error('[verDesglose] ' . $e->getMessage(), ['ingreso_id' => $id]);
             return response()->json(['error' => 'Error interno al cargar el desglose: ' . $e->getMessage()], 500);
         }
+    }
+
+    /**
+     * El ingreso se edita desde el desglose aunque esté enviado o timbrado.
+     * Lo que se protege son los honorarios: ver honorariosBloqueados().
+     */
+    private function ingresoBloqueado($ingreso): bool
+    {
+        return false;
+    }
+
+    /**
+     * Con un complemento timbrado no se pueden cambiar los honorarios del ingreso
+     * (en Transportactics / Intshipperts, la factura de flete).
+     * Con complementos por operación (Manzanillo) cada renglón enviado ya se bloquea solo,
+     * así que aquí no se bloquea todo el ingreso.
+     */
+    private function honorariosBloqueados($ingreso): bool
+    {
+        if ($this->tieneComplementosPorOperacion($ingreso->id)) {
+            return false;
+        }
+
+        return DB::table('complemento_pago')
+            ->where('ingreso_conciliado_id', $ingreso->id)
+            ->whereNotNull('ruta_xml')->where('ruta_xml', '<>', '')
+            ->whereNotNull('ruta_pdf')->where('ruta_pdf', '<>', '')
+            ->exists();
     }
  
     /**
@@ -3862,6 +3895,13 @@ class IngresoConciliadoController extends Controller
             'filas.*.operacion_id'        => 'nullable|integer',
             'filas.*.operacion_type'      => 'nullable|string|max:255',
             'filas.*.folio_factura'       => 'nullable|string|max:50',
+            'encabezado'                      => 'nullable|array',
+            'encabezado.fecha'                => 'nullable|date',
+            'encabezado.banco_receptor'       => 'nullable|string|max:255',
+            'encabezado.monto_deposito'       => 'nullable|numeric',
+            'encabezado.tipo_comprobante'     => 'nullable|string|max:50',
+            'encabezado.cliente_id'           => 'nullable',
+            'encabezado.nuevo_cliente_nombre' => 'nullable|string|max:255',
         ], [
             'filas.*.referencia.required' => 'Todas las operaciones necesitan una referencia.',
             'filas.*.referencia.distinct' => 'Hay referencias repetidas en el desglose.',
@@ -3872,9 +3912,8 @@ class IngresoConciliadoController extends Controller
             return response()->json(['error' => 'El ingreso solicitado no existe.'], 404);
         }
  
-        if ($this->ingresoBloqueado($ingreso)) {
-            return response()->json(['error' => 'El ingreso ya fue enviado o timbrado; su desglose no se puede modificar.'], 422);
-        }
+        // Con complemento timbrado el ingreso se puede editar, menos los honorarios (la factura que salda el REP)
+        $honorariosBloqueados = $this->honorariosBloqueados($ingreso);
  
         // Nombre del cliente (catálogo o captura manual)
         $clienteNombre = '';
@@ -3916,6 +3955,11 @@ class IngresoConciliadoController extends Controller
             'general'         => ['impuestos', 'eci', 'maniobras', 'flete', 'muestras', 'llc'],
         ];
         $conceptosGpc = $conceptosGpcPorTipo[$tipo];
+
+        // Columnas de la factura que salda el REP: no cambian con complemento timbrado
+        $camposFactura = in_array($tipo, ['transportactics', 'intshipperts'], true)
+            ? ['flete', 'monto_cfdi']
+            : ['monto_cfdi'];
  
         $convertir = function ($valor) {
             if ($valor === null || $valor === '') {
@@ -3932,6 +3976,45 @@ class IngresoConciliadoController extends Controller
         try {
             $filas = (array) $request->input('filas', []);
             $ahora = now();
+
+            // 0. Datos del ingreso: fecha, banco, cliente, depósito y tipo de comprobante
+            $depositoAnterior = round((float) $ingreso->monto_deposito, 2);
+            $encabezado = (array) $request->input('encabezado', []);
+            if (!empty($encabezado)) {
+                if (!empty($encabezado['fecha'])) {
+                    $ingreso->fecha = \Carbon\Carbon::parse($encabezado['fecha'])->toDateString();
+                }
+                if (array_key_exists('banco_receptor', $encabezado)) {
+                    $ingreso->banco_receptor = $encabezado['banco_receptor'] ?: null;
+                }
+                if (isset($encabezado['monto_deposito']) && $encabezado['monto_deposito'] !== '') {
+                    $ingreso->monto_deposito = round($convertir($encabezado['monto_deposito']), 2);
+                }
+                if (!empty($encabezado['tipo_comprobante'])) {
+                    $ingreso->tipo_comprobante = $encabezado['tipo_comprobante'];
+                }
+                // Cliente: del catálogo o capturado a mano (misma regla que update())
+                if (!empty($encabezado['cliente_id']) && is_numeric($encabezado['cliente_id'])) {
+                    $ingreso->cliente_id = (int) $encabezado['cliente_id'];
+                    $ingreso->cliente = null;
+                    $empresa = Empresas::find($ingreso->cliente_id);
+                    $clienteNombre = $empresa ? (string) $empresa->nombre : $clienteNombre;
+                } elseif (!empty($encabezado['nuevo_cliente_nombre'])) {
+                    $ingreso->cliente_id = null;
+                    $ingreso->cliente = strtoupper(trim($encabezado['nuevo_cliente_nombre']));
+                    $clienteNombre = $ingreso->cliente;
+                }
+                $ingreso->save();
+            }
+            $depositoCambio = abs(round((float) $ingreso->monto_deposito, 2) - $depositoAnterior) > 0.004;
+
+            // Montos de factura ya guardados (para respetarlos si hay complemento timbrado)
+            $facturaGuardada = DB::table('ingreso_operacion')
+                ->where('ingreso_id', $ingreso->id)
+                ->get()
+                ->keyBy(function ($f) {
+                    return trim((string) $f->referencia);
+                });
 
             // Check "Desglose de anticipo": solo Manzanillo
             if ($tipo === 'manzanillo' && $request->has('desglose_anticipo')) {
@@ -3962,6 +4045,14 @@ class IngresoConciliadoController extends Controller
             $consultaBorrar = DB::table('ingreso_operacion')
                 ->where('ingreso_id', $ingreso->id)
                 ->whereNull('complemento_pago_id');
+            if ($honorariosBloqueados) {
+                // Una operación con factura en el REP timbrado no se puede quitar
+                foreach ($camposFactura as $campoFactura) {
+                    $consultaBorrar->where(function ($q) use ($campoFactura) {
+                        $q->whereNull($campoFactura)->orWhere($campoFactura, 0);
+                    });
+                }
+            }
             if (!empty($referenciasOriginales)) {
                 $consultaBorrar->whereNotIn('referencia', $referenciasOriginales);
             }
@@ -3986,7 +4077,7 @@ class IngresoConciliadoController extends Controller
                 // La fecha del renglón solo se usa en Manzanillo; las demás sucursales no la tocan
                 if ($tipo === 'manzanillo') {
                     $datos['fecha'] = !empty($fila['fecha'])
-                        ? Carbon::parse($fila['fecha'])->toDateString()
+                        ? \Carbon\Carbon::parse($fila['fecha'])->toDateString()
                         : $ahora->toDateString();
                 }
 
@@ -4031,6 +4122,26 @@ class IngresoConciliadoController extends Controller
                 }
 
                 $datos['detalle_maniobras'] = empty($detalle) ? null : json_encode($detalle, JSON_UNESCAPED_UNICODE);
+
+                // Complemento timbrado: la factura (honorarios / flete) y su folio se quedan como estaban
+                if ($honorariosBloqueados) {
+                    $guardada = $referenciaOriginal !== '' ? $facturaGuardada->get($referenciaOriginal) : null;
+                    foreach ($camposFactura as $campoFactura) {
+                        $datos[$campoFactura] = $guardada ? round((float) $guardada->{$campoFactura}, 2) : 0.0;
+                    }
+                    if ($guardada) {
+                        $datos['folio_factura'] = $guardada->folio_factura;
+                        if ((float) $guardada->monto_cfdi > 0) {
+                            $datos['operacion_id']   = $guardada->operacion_id;
+                            $datos['operacion_type'] = $guardada->operacion_type;
+                        }
+                    }
+                }
+
+                // Intshipperts: lo cobrado en la operación es la factura más el ALMAN
+                if ($tipo === 'intshipperts') {
+                    $datos['monto_cfdi'] = round($datos['flete'] + $datos['anticipo'], 2);
+                }
 
                 $gpcFila = 0;
                 foreach ($conceptosGpc as $concepto) {
@@ -4099,6 +4210,9 @@ class IngresoConciliadoController extends Controller
                 $ingreso->save();
                 $this->sincronizarSaldoFavor($ingreso, true);
                 $totalesRecalculados = true;
+            } elseif ($depositoCambio) {
+                // Cambió el depósito sin recalcular totales: el saldo a favor / en contra sí cambia
+                $this->sincronizarSaldoFavor($ingreso, $filasGuardadas->count() > 0);
             }
  
             DB::commit();
@@ -4113,6 +4227,7 @@ class IngresoConciliadoController extends Controller
                 'ingreso'   => $ingresoActualizado,
                 'tipo'      => $tipo,
                 'bloqueado' => $this->ingresoBloqueado($ingresoActualizado),
+                'honorarios_bloqueados' => $this->honorariosBloqueados($ingresoActualizado),
                 'moneda'    => $this->detectarMonedaIngreso($ingresoActualizado->banco_receptor),
                 'filas'     => $this->obtenerFilasDesglose($ingreso->id),
             ]);
@@ -4221,20 +4336,6 @@ class IngresoConciliadoController extends Controller
             return 'manzanillo';
         }
         return 'general';
-    }
- 
-    /**
-     * Un ingreso enviado o timbrado ya no se puede modificar (misma regla que los botones de IngresoCard.vue).
-     */
-    private function ingresoBloqueado($ingreso): bool
-    {
-        $enviadoOTimbrado = strtoupper((string) ($ingreso->estado_envio ?? '')) === 'ENVIADO' || !empty($ingreso->timbrado);
-
-        if (!$enviadoOTimbrado) {
-            return false;
-        }
-
-        return !$this->tieneComplementosPorOperacion($ingreso->id);
     }
 
     private function tieneComplementosPorOperacion($ingresoId): bool

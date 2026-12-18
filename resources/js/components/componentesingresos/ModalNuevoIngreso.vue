@@ -1,255 +1,263 @@
 <template>
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-6 md:p-10">
-    <div class="bg-white rounded-xl shadow-2xl w-full max-w-6xl flex flex-col overflow-hidden" style="max-height: 90vh;">
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4 md:p-6">
+    <div class="bg-white rounded-xl shadow-2xl w-full flex flex-col overflow-hidden" style="max-width: 1600px; max-height: 94vh;">
 
-      <div class="px-8 py-6 flex justify-between items-center shrink-0 z-10" style="background-color: #2A3A4D;">
-        <h3 class="text-white text-2xl font-bold uppercase tracking-wider flex items-center gap-3">
-          <!-- Ícono de Nuevo Documento (Agregar) SVG -->
-          <svg class="w-7 h-7 shrink-0 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <div class="px-6 py-3 flex justify-between items-center shrink-0 z-10" style="background-color: #2A3A4D;">
+        <h3 class="text-white text-xl font-bold uppercase tracking-wider flex items-center gap-3">
+          <svg class="w-6 h-6 shrink-0 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
               d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z">
             </path>
           </svg>
-          NUEVO INGRESO CONCILIADO
+          {{ form.id ? 'EDITAR INGRESO CONCILIADO' : 'NUEVO INGRESO CONCILIADO' }}
         </h3>
-        <button @click="$emit('close')" class="text-blue-200 hover:text-white transition-colors">
-          <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <button @click="$emit('close')" class="text-gray-300 hover:text-white hover:bg-white/10 p-1.5 rounded-lg transition-colors">
+          <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
           </svg>
         </button>
       </div>
 
-      <div class="p-8 overflow-y-auto flex-1 grid grid-cols-2 gap-8" style="min-height: 0;">
+      <div class="px-6 py-5 overflow-y-auto flex-1" style="min-height: 0;">
 
-        <div class="col-span-1">
-          <label class="block text-base font-bold text-gray-500 uppercase mb-2">SUCURSAL ORIGEN *</label>
-          <multiselect v-model="form.sucursal_origen" :options="opcionesSucursal" placeholder="Seleccione..."
-            :show-labels="false" class="text-xl">
-          </multiselect>
-
-          <div v-if="sucursalSeleccionada" class="mt-4 flex items-center gap-6">
-            <label v-if="esSucursalOtraBase"
-              class="inline-flex items-center cursor-pointer bg-blue-100 px-4 py-3 rounded-lg border border-blue-200 hover:bg-blue-200 transition-colors shadow-sm">
-              <input v-model="checkTransportactics" type="checkbox"
-                class="form-checkbox h-6 w-6 text-blue-600 rounded cursor-pointer">
-              <span class="ml-3 text-base text-blue-800 font-extrabold uppercase">Es Transportactics</span>
-            </label>
-
-            <label v-if="esSucursalManzanilloBase"
-              class="inline-flex items-center cursor-pointer bg-purple-100 px-4 py-3 rounded-lg border border-purple-200 hover:bg-purple-200 transition-colors shadow-sm">
-              <input v-model="checkIntshipperts" type="checkbox"
-                class="form-checkbox h-6 w-6 text-purple-600 rounded cursor-pointer">
-              <span class="ml-3 text-base text-purple-800 font-extrabold uppercase">Es Intshipperts</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="col-span-1">
-          <label class="block text-base font-bold text-gray-500 uppercase mb-2">BANCO RECEPTOR</label>
-          <multiselect v-model="form.banco_receptor" :options="opcionesBancoFiltradas" placeholder="Seleccione..."
-            :show-labels="false" class="text-xl">
-          </multiselect>
-        </div>
-
-        <div class="col-span-2">
-          <label class="block text-base font-bold text-gray-500 uppercase mb-2">FECHA DE DEPÓSITO *</label>
-          <VueCtkDateTimePicker v-model="form.fecha" format="YYYY-MM-DD" formatted="YYYY-MM-DD" color="#1d4ed8"
-            button-color="#1d4ed8" :only-date="true" label="Seleccione la fecha" class="text-xl">
-          </VueCtkDateTimePicker>
-        </div>
-
-        <div class="col-span-2">
-          <label class="block text-base font-bold text-gray-500 uppercase mb-2">RAZÓN SOCIAL CLIENTE (Filtra los folios) *</label>
-          <multiselect v-model="form.cliente" :options="clientesLocales" track-by="id" label="nombre"
-            placeholder="Seleccione o escriba un nuevo cliente y presione Enter..." :show-labels="false"
-            :taggable="true" @tag="agregarClienteManual" class="text-xl">
-            <template slot="noResult">Presione Enter para agregar como nuevo cliente</template>
-          </multiselect>
-        </div>
-
-        <div class="col-span-1">
-          <label class="block text-base font-bold text-gray-500 uppercase mb-2">
-            FOLIOS / PEDIMENTOS DISPONIBLES *
-          </label>
-
-          <div class="flex w-full min-w-0">
-            <multiselect v-model="form.referenciasObj" :options="opcionesReferenciasCombinadas" :multiple="true"
-              track-by="label" label="label" :taggable="true" @tag="agregarReferenciaManual"
-              placeholder="Escribe o selecciona una opción..." select-label="Presiona Enter para seleccionar"
-              tag-placeholder="Presiona Enter para agregar este texto libre"
-              class="custom-multiselect text-xl flex-1 min-w-0">
+        <!-- ============================================== -->
+        <!-- DATOS DEL INGRESO (mismos campos de siempre)   -->
+        <!-- ============================================== -->
+        <div class="grid grid-cols-4 gap-5">
+          <div class="col-span-1">
+            <label class="block text-sm font-bold text-gray-500 uppercase mb-2">SUCURSAL ORIGEN *</label>
+            <multiselect v-model="form.sucursal_origen" :options="opcionesSucursal" placeholder="Seleccione..."
+              :show-labels="false" class="text-lg">
             </multiselect>
 
-            <button @click="buscarYRecalcularPedimento" type="button" title="Calcular montos desde XML/Sheet"
-              :disabled="cargandoSheet"
-              class="bg-blue-500 hover:bg-blue-600 text-white px-5 py-4 rounded-r transition-colors flex items-center justify-center -ml-1 z-10 shrink-0 disabled:opacity-50">
-              <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+            <div v-if="sucursalSeleccionada && (esSucursalOtraBase || esSucursalManzanilloBase)" class="mt-2 flex items-center gap-4">
+              <label v-if="esSucursalOtraBase"
+                class="inline-flex items-center cursor-pointer bg-blue-100 px-3 py-2 rounded-lg border border-blue-200 hover:bg-blue-200 transition-colors">
+                <input v-model="checkTransportactics" type="checkbox" class="form-checkbox h-5 w-5 text-blue-600 rounded cursor-pointer">
+                <span class="ml-2 text-sm text-blue-800 font-extrabold uppercase">Es Transportactics</span>
+              </label>
+              <label v-if="esSucursalManzanilloBase"
+                class="inline-flex items-center cursor-pointer bg-purple-100 px-3 py-2 rounded-lg border border-purple-200 hover:bg-purple-200 transition-colors">
+                <input v-model="checkIntshipperts" type="checkbox" class="form-checkbox h-5 w-5 text-purple-600 rounded cursor-pointer">
+                <span class="ml-2 text-sm text-purple-800 font-extrabold uppercase">Es Intshipperts</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="col-span-1">
+            <label class="block text-sm font-bold text-gray-500 uppercase mb-2">BANCO RECEPTOR</label>
+            <multiselect v-model="form.banco_receptor" :options="opcionesBancoFiltradas" placeholder="Seleccione..."
+              :show-labels="false" class="text-lg">
+            </multiselect>
+          </div>
+
+          <div class="col-span-1">
+            <label class="block text-sm font-bold text-gray-500 uppercase mb-2">FECHA DE DEPÓSITO *</label>
+            <VueCtkDateTimePicker v-model="form.fecha" format="YYYY-MM-DD" formatted="YYYY-MM-DD" color="#1d4ed8"
+              button-color="#1d4ed8" :only-date="true" label="Seleccione la fecha" class="text-lg">
+            </VueCtkDateTimePicker>
+          </div>
+
+          <div class="col-span-1">
+            <label class="block text-sm font-bold text-gray-500 uppercase mb-2">MONTO DEPÓSITO ($) *</label>
+            <input v-model="form.monto_deposito" @input="alCambiarDeposito" type="number" step="0.01" placeholder="0.00"
+              class="w-full border border-gray-300 rounded-lg px-4 text-2xl font-black text-purple-700 focus:outline-none focus:border-gray-400 h-12">
+          </div>
+
+          <div class="col-span-2">
+            <label class="block text-sm font-bold text-gray-500 uppercase mb-2">RAZÓN SOCIAL CLIENTE (Filtra los folios) *</label>
+            <multiselect v-model="form.cliente" :options="clientesLocales" track-by="id" label="nombre"
+              placeholder="Seleccione o escriba un nuevo cliente y presione Enter..." :show-labels="false"
+              :taggable="true" @tag="agregarClienteManual" class="text-lg">
+              <template slot="noResult">Presione Enter para agregar como nuevo cliente</template>
+            </multiselect>
+          </div>
+
+          <div class="col-span-2">
+            <label class="block text-sm font-bold text-gray-500 uppercase mb-2">FOLIOS / PEDIMENTOS DISPONIBLES *</label>
+            <div class="flex w-full min-w-0">
+              <multiselect v-model="form.referenciasObj" :options="opcionesReferenciasCombinadas" :multiple="true"
+                track-by="label" label="label" :taggable="true" @tag="agregarReferenciaManual"
+                placeholder="Escribe o selecciona una opción..." select-label="Presiona Enter para seleccionar"
+                tag-placeholder="Presiona Enter para agregar este texto libre"
+                class="custom-multiselect text-lg flex-1 min-w-0">
+              </multiselect>
+              <button @click="buscarYRecalcularPedimento" type="button" title="Buscar y desglosar desde XML/Sheet"
+                :disabled="cargandoSheet"
+                class="bg-blue-500 hover:bg-blue-600 text-white px-5 rounded-r transition-colors flex items-center justify-center gap-2 -ml-1 z-10 shrink-0 disabled:opacity-50 font-bold">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                </svg>
+                Desglosar
+              </button>
+            </div>
+            <span v-if="!form.sucursal_origen" class="text-sm text-red-500 font-bold mt-2 inline-block">
+              ⚠️ Selecciona una sucursal para cargar la lista.
+            </span>
+          </div>
+
+          <div class="col-span-4 flex items-center gap-8 px-5 py-3 bg-gray-100 border border-gray-200 rounded-xl">
+            <label class="text-base font-extrabold text-gray-500 uppercase tracking-wide">TIPO DE COMPROBANTE:</label>
+            <div class="flex gap-8">
+              <label class="inline-flex items-center cursor-pointer">
+                <input v-model="tiposComprobanteArray" type="checkbox" value="CFDI"
+                  class="form-checkbox h-5 w-5 focus:ring-teal-500 cursor-pointer rounded" style="color: #00C09F;">
+                <span class="ml-3 text-lg text-gray-700 font-bold">CFDI (Factura)</span>
+              </label>
+              <label class="inline-flex items-center cursor-pointer">
+                <input v-model="tiposComprobanteArray" type="checkbox" value="Nota Cargo"
+                  class="form-checkbox h-5 w-5 focus:ring-teal-500 cursor-pointer rounded" style="color: #00C09F;">
+                <span class="ml-3 text-lg text-gray-700 font-bold">Nota Cargo</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- ============================================== -->
+        <!-- DESGLOSE POR OPERACIÓN                         -->
+        <!-- ============================================== -->
+        <div class="mt-6">
+          <div class="flex items-center justify-between mb-4">
+            <h4 class="text-lg font-extrabold uppercase tracking-wide" style="color: #2A3A4D;">Desglose por operación</h4>
+            <span v-if="filas.length" class="text-sm font-semibold text-gray-400">{{ filas.length }} operación(es)</span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-4 mb-5">
+            <div class="px-5 py-3 bg-blue-50 border border-blue-200 rounded-lg">
+              <p class="text-sm font-bold text-blue-600">Depósito</p>
+              <p class="text-2xl font-black text-blue-800">{{ formatearDinero(form.monto_deposito) }}</p>
+            </div>
+            <div class="px-5 py-3 bg-white border border-gray-200 rounded-lg">
+              <p class="text-sm font-bold text-gray-500">Total del desglose</p>
+              <p class="text-2xl font-black text-gray-800">{{ formatearDinero(sumaTotal + saldoFavor) }}</p>
+            </div>
+            <div class="px-5 py-3 border rounded-lg" :class="estiloDiferencia.caja">
+              <p class="text-sm font-bold" :class="estiloDiferencia.etiqueta">Diferencia</p>
+              <p class="text-2xl font-black" :class="estiloDiferencia.monto">{{ formatearDinero(diferencia) }}</p>
+            </div>
+          </div>
+
+          <div v-if="filas.length === 0"
+            class="px-6 py-10 border-2 border-dashed border-gray-200 rounded-xl text-center text-gray-400">
+            <p class="text-lg font-bold">Agrega los folios / pedimentos y presiona <span class="text-blue-500">Desglosar</span>.</p>
+            <p class="text-sm mt-1">Para un depósito sin operación (anticipo, garantías, etc.) escribe la referencia; se agrega aquí y capturas el monto.</p>
+          </div>
+
+          <div v-else class="border border-gray-200 rounded-xl overflow-x-auto">
+            <table class="w-full text-base">
+              <thead class="bg-gray-50 text-gray-500 text-sm font-bold border-b border-gray-200">
+                <tr>
+                  <th class="px-4 py-3 text-left min-w-[280px]">Referencia</th>
+                  <th v-for="concepto in conceptos" :key="'th-' + concepto.key" class="px-3 py-3 text-right min-w-[140px]">
+                    {{ concepto.label }}
+                  </th>
+                  <th v-if="mostrarGpc" class="px-4 py-3 text-right min-w-[130px]">Total GPC</th>
+                  <th class="px-3 py-3 w-[60px]"><span class="sr-only">Acciones</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(fila, index) in filas" :key="'fila-' + fila._uid" class="border-b border-gray-100 align-top">
+                  <td class="px-4 py-3">
+                    <input type="text" v-model="fila.referencia"
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      placeholder="Pedimento, contenedor o concepto">
+                    <p class="text-sm font-semibold text-gray-400 mt-1.5">{{ etiquetaOperacion(fila) }}</p>
+                    <div v-if="fila.folio_factura || fila.pedimento" class="flex flex-wrap gap-1.5 mt-1">
+                      <span v-if="fila.folio_factura" class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-xs font-black">Folio {{ fila.folio_factura }}</span>
+                      <span v-if="fila.pedimento" class="px-2 py-0.5 rounded bg-gray-100 text-gray-600 text-xs font-bold">Ped. {{ fila.pedimento }}</span>
+                    </div>
+                  </td>
+
+                  <td v-for="concepto in conceptos" :key="'td-' + fila._uid + '-' + concepto.key" class="px-3 py-3">
+                    <input type="number" step="0.01" v-model.number="fila[concepto.key]"
+                      :title="tituloCelda(fila, concepto.key)"
+                      @input="editarCelda(fila, concepto.key)"
+                      class="w-full px-3 py-2 border rounded-md text-right font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      :class="claseCelda(fila, concepto.key)">
+                  </td>
+
+                  <td v-if="mostrarGpc" class="px-4 py-3 text-right">
+                    <span class="inline-block py-2 font-black text-gray-800">{{ formatearDinero(gpcFila(fila)) }}</span>
+                  </td>
+
+                  <td class="px-3 py-3 text-right">
+                    <button type="button" @click="eliminarFila(index)" title="Quitar operación"
+                      class="p-2 rounded-lg text-red-500 bg-red-50 hover:bg-red-100 transition-colors">
+                      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+                      </svg>
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr class="bg-gray-100 border-t-2 border-gray-300">
+                  <td class="px-4 py-3 font-black text-gray-800">Suma del desglose</td>
+                  <td v-for="concepto in conceptos" :key="'suma-' + concepto.key" class="px-3 py-3 text-right font-black text-gray-800">
+                    {{ formatearDinero(sumas[concepto.key]) }}
+                  </td>
+                  <td v-if="mostrarGpc" class="px-4 py-3 text-right font-black text-gray-800">{{ formatearDinero(totalGPC) }}</td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <div class="mt-4 flex flex-wrap items-center gap-3">
+            <button type="button" @click="agregarFilaManual"
+              class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-50 text-emerald-700 font-bold hover:bg-emerald-100 transition-colors">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
               </svg>
+              Agregar operación
+            </button>
+            <button v-if="esManzanillo" type="button" @click="abrirDivision"
+              class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-50 text-amber-700 font-bold hover:bg-amber-100 transition-colors">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
+              </svg>
+              Dividir anticipo entre contenedores
             </button>
           </div>
-          <span v-if="!form.sucursal_origen" class="text-sm text-red-500 font-bold mt-2 inline-block">
-            ⚠️ Selecciona una sucursal para cargar la lista.
-          </span>
-        </div>
 
-        <div class="col-span-1">
-          <label class="block text-base font-bold text-gray-500 uppercase mb-2">MONTO DEPÓSITO ($) *</label>
-          <input v-model="form.monto_deposito" @input="alCambiarDeposito" type="number" step="0.01" placeholder="0.00"
-            class="w-full border border-gray-300 rounded-lg px-5 py-4 text-3xl font-black text-purple-700 focus:outline-none focus:border-gray-400 h-12">
-        </div>
-
-        <div class="col-span-2 flex items-center gap-8 mt-2 p-5 bg-gray-100 border border-gray-200 rounded-xl">
-          <label class="text-lg font-extrabold text-gray-500 uppercase tracking-wide">
-            TIPO DE COMPROBANTE:
-          </label>
-          <div class="flex gap-8">
-            <label class="inline-flex items-center cursor-pointer">
-              <input v-model="tiposComprobanteArray" type="checkbox" value="CFDI"
-                class="form-checkbox h-6 w-6 focus:ring-teal-500 cursor-pointer rounded" style="color: #00C09F;">
-              <span class="ml-3 text-xl text-gray-700 font-bold">CFDI (Factura)</span>
-            </label>
-            <label class="inline-flex items-center cursor-pointer">
-              <input v-model="tiposComprobanteArray" type="checkbox" value="Nota Cargo"
-                class="form-checkbox h-6 w-6 focus:ring-teal-500 cursor-pointer rounded" style="color: #00C09F;">
-              <span class="ml-3 text-xl text-gray-700 font-bold">Nota Cargo</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="col-span-2 mt-4 border rounded-xl p-6 bg-gray-100" style="border-color: #2A3A4D;">
-          <h4 class="text-lg font-extrabold uppercase tracking-wide mb-6" style="color: #2A3A4D;">DESGLOSE:</h4>
-
-          <div class="grid grid-cols-3 gap-6" v-if="esTransportactics">
-            <div>
-              <label class="block text-base text-gray-700 mb-2">Flete (XML):</label>
-              <input v-model="form.flete" type="number" step="0.01" placeholder="0.00"
-                :readonly="tieneFacturasHonorarios" :title="tituloCampoFactura"
-                :class="tieneFacturasHonorarios ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
+          <!-- DIVIDIR ANTICIPO ENTRE CONTENEDORES (solo Manzanillo) -->
+          <div v-if="division.abierta" class="mt-4 p-5 border border-amber-200 bg-amber-50 rounded-xl">
+            <div class="flex items-start justify-between gap-4 mb-3">
+              <div>
+                <h5 class="text-base font-black uppercase tracking-wide text-amber-800">Dividir anticipo entre contenedores</h5>
+                <p class="text-sm text-amber-700">
+                  Pega desde Excel las columnas <b>CÓDIGO</b> y <b>CONTENEDOR</b> (un contenedor por renglón). También puedes pegar los renglones completos:
+                  se toma el código y el contenedor. Si los renglones traen monto se usa ese; si no, se divide el depósito en partes iguales.
+                </p>
+              </div>
+              <button type="button" @click="division.abierta = false" class="text-amber-600 hover:text-amber-800 text-2xl leading-none">&times;</button>
             </div>
-            <div>
-              <label class="block text-base text-gray-700 mb-2">Pago Proveedor:</label>
-              <input v-model="form.pago_proveedor" type="number" step="0.01" placeholder="0.00"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div>
-              <label class="block text-base text-emerald-700 mb-2 font-bold">Ganancia:</label>
-              <input :value="(parseFloat(form.flete || 0) - parseFloat(form.pago_proveedor || 0)).toFixed(2)" readonly
-                type="number"
-                class="w-full border border-emerald-200 rounded-lg px-4 py-3 text-xl bg-emerald-100 text-emerald-700 font-bold focus:outline-none cursor-not-allowed">
-            </div>
-            <div>
-              <label class="block text-base text-yellow-700 font-bold mb-2">Saldo a favor:</label>
-              <input v-model.number="form.saldo_favor" @input="alCambiarSaldoFavor" type="number" step="0.01" min="0"
-                placeholder="0.00" :disabled="sumaTotal <= 0"
-                :title="sumaTotal <= 0 ? 'Primero carga el desglose del ingreso' : 'Lo que el cliente depositó de más'"
-                class="w-full border border-yellow-300 bg-yellow-50 rounded-lg px-4 py-3 text-xl font-bold text-yellow-800 focus:outline-none focus:border-yellow-500 disabled:bg-gray-100 disabled:cursor-not-allowed">
+
+            <div class="grid grid-cols-3 gap-4">
+              <div class="col-span-2">
+                <textarea v-model="division.texto" rows="6" placeholder="POV1495	MNBU3884819&#10;POV1496	MNBU9180714&#10;..."
+                  class="w-full border border-amber-300 rounded-lg px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-amber-400 bg-white"></textarea>
+              </div>
+              <div class="flex flex-col gap-3">
+                <div>
+                  <label class="block text-sm font-bold text-amber-800 mb-1">Sin lista: número de contenedores</label>
+                  <input type="number" min="1" step="1" v-model.number="division.cantidad" :disabled="contenedoresPegados.length > 0"
+                    class="w-full border border-amber-300 rounded-lg px-3 py-2 text-lg font-bold bg-white disabled:bg-gray-100">
+                </div>
+                <div class="p-3 rounded-lg bg-white border border-amber-200 text-sm">
+                  <p class="font-bold text-gray-700">{{ resumenDivision }}</p>
+                  <p v-if="contenedoresPegados.length && contenedoresPegados[0].referencia" class="text-gray-500 mt-1 truncate">
+                    Ej.: {{ contenedoresPegados[0].referencia }}
+                  </p>
+                </div>
+                <button type="button" @click="aplicarDivision" :disabled="totalContenedores === 0"
+                  class="px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50">
+                  Dividir anticipo entre {{ totalContenedores }} contenedor(es)
+                </button>
+              </div>
             </div>
           </div>
-
-          <div class="grid grid-cols-2 gap-6" v-else-if="esIntshipperts">
-            <div>
-              <label class="block text-base text-gray-700 mb-2">Factura Intshipperts (XML):</label>
-              <input v-model="form.flete" type="number" step="0.01" placeholder="0.00"
-                :readonly="tieneFacturasHonorarios" :title="tituloCampoFactura"
-                :class="tieneFacturasHonorarios ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div>
-              <label class="block text-base text-gray-700 mb-2">ALMAN:</label>
-              <input v-model="form.anticipo" type="number" step="0.01" placeholder="0.00"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-          </div>
-
-          <div class="grid grid-cols-4 gap-6" v-else-if="esManzanillo">
-            <div><label class="block text-base text-gray-700 mb-2">Anticipo:</label><input v-model="form.anticipo"
-                type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota"
-                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div><label class="block text-base text-gray-700 mb-2">Garantías:</label><input v-model="form.garantias"
-                type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota"
-                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div><label class="block text-base text-gray-700 mb-2">Desglose Naviera:</label><input
-                v-model="form.desglose_naviera" type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota"
-                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div><label class="block text-base text-gray-700 mb-2">Impuestos:</label><input v-model="form.impuestos"
-                type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota"
-                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div><label class="block text-base text-gray-700 mb-2">ALMAN / Flete:</label><input v-model="form.flete"
-                type="number" step="0.01" placeholder="0.00"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div><label class="block text-base text-gray-700 mb-2">Honorarios:</label><input v-model="form.honorarios"
-                type="number" step="0.01" placeholder="0.00" :readonly="tieneFacturasHonorarios"
-                :title="tieneFacturasHonorarios ? 'Suma de los abonos a las facturas de honorarios' : ''"
-                :class="tieneFacturasHonorarios ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div>
-              <label class="block text-base text-yellow-700 font-bold mb-2">Saldo a favor:</label>
-              <input v-model.number="form.saldo_favor" @input="alCambiarSaldoFavor" type="number" step="0.01" min="0"
-                placeholder="0.00" :disabled="sumaTotal <= 0"
-                :title="sumaTotal <= 0 ? 'Primero carga el desglose del ingreso' : 'Lo que el cliente depositó de más'"
-                class="w-full border border-yellow-300 bg-yellow-50 rounded-lg px-4 py-3 text-xl font-bold text-yellow-800 focus:outline-none focus:border-yellow-500 disabled:bg-gray-100 disabled:cursor-not-allowed">
-            </div>
-          </div>
-
-          <div class="grid grid-cols-4 gap-6" v-else>
-            <div><label class="block text-base text-gray-700 mb-2">Honorarios:</label><input v-model="form.honorarios"
-                type="number" step="0.01" placeholder="0.00" :readonly="tieneFacturasHonorarios"
-                :title="tieneFacturasHonorarios ? 'Suma de los abonos a las facturas de honorarios' : ''"
-                :class="tieneFacturasHonorarios ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div><label class="block text-base text-gray-700 mb-2">Impuestos:</label><input v-model="form.impuestos"
-                type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota"
-                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div><label class="block text-base text-gray-700 mb-2">ECI:</label><input v-model="form.eci" type="number"
-                step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota"
-                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div><label class="block text-base text-gray-700 mb-2">Maniobras:</label><input v-model="form.maniobras"
-                type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota"
-                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div><label class="block text-base text-gray-700 mb-2">Flete:</label><input v-model="form.flete"
-                type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota"
-                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div><label class="block text-base text-gray-700 mb-2">Muestras:</label><input v-model="form.muestras"
-                type="number" step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota"
-                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div><label class="block text-base text-gray-700 mb-2">LLC:</label><input v-model="form.llc" type="number"
-                step="0.01" placeholder="0.00" :readonly="tieneNotasCargo" :title="tituloConceptoNota"
-                :class="tieneNotasCargo ? 'bg-gray-100 cursor-not-allowed' : ''"
-                class="w-full border border-gray-300 rounded-lg px-4 py-3 text-xl focus:outline-none focus:border-gray-800">
-            </div>
-            <div>
-              <label class="block text-base text-yellow-700 font-bold mb-2">Saldo a favor:</label>
-              <input v-model.number="form.saldo_favor" @input="alCambiarSaldoFavor" type="number" step="0.01" min="0"
-                placeholder="0.00" :disabled="sumaTotal <= 0"
-                :title="sumaTotal <= 0 ? 'Primero carga el desglose del ingreso' : 'Lo que el cliente depositó de más'"
-                class="w-full border border-yellow-300 bg-yellow-50 rounded-lg px-4 py-3 text-xl font-bold text-yellow-800 focus:outline-none focus:border-yellow-500 disabled:bg-gray-100 disabled:cursor-not-allowed">
-            </div>
-          </div>
-
           <!-- DOCUMENTOS CON PAGOS PARCIALES: NOTAS DE CARGO Y FACTURAS DE HONORARIOS -->
           <div v-if="tieneNotasCargo || tieneFacturasHonorarios"
             class="mt-6 p-5 bg-white border border-gray-200 rounded-xl shadow-sm flex flex-col gap-6">
@@ -299,44 +307,37 @@
               </table>
             </div>
           </div>
-
-          <div
-            class="col-span-full mt-6 p-5 bg-white border border-gray-200 rounded-xl flex flex-wrap items-center justify-between shadow-sm">
-            <div class="flex items-center gap-4 px-3">
+          <div class="mt-6 p-5 bg-white border border-gray-200 rounded-xl flex flex-wrap items-center gap-6 shadow-sm">
+            <div v-if="mostrarGpc" class="flex items-center gap-3 px-2">
               <span class="text-base text-gray-500 font-bold uppercase">Total GPC:</span>
-              <span class="text-2xl font-black text-blue-600">
-                <strong style="color:#2a5bd7;">{{ formatearDinero(totalGPC) }}</strong>
-              </span>
+              <strong class="text-2xl font-black" style="color:#2a5bd7;">{{ formatearDinero(totalGPC) }}</strong>
             </div>
-            <div class="hidden md:block w-px h-10 bg-gray-200"></div>
-            <div class="flex items-center gap-4 px-3">
+            <div class="flex items-center gap-3 px-2">
               <span class="text-base text-gray-500 font-bold uppercase">Total Honorarios:</span>
-              <span class="text-2xl font-black" style="color: #00C09F;">
-                <strong style="color:#00b786;">{{ formatearDinero(totalHonorarios) }}</strong>
-              </span>
+              <strong class="text-2xl font-black" style="color:#00b786;">{{ formatearDinero(totalHonorarios) }}</strong>
             </div>
-            <div v-if="Number(form.saldo_favor) > 0" class="flex items-center gap-4 px-3">
-              <span class="text-base text-gray-500 font-bold uppercase">Saldo a favor:</span>
-              <span class="text-2xl font-black text-yellow-600">{{ formatearDinero(form.saldo_favor) }}</span>
+            <div class="flex items-center gap-3 px-2">
+              <label class="text-base text-yellow-700 font-bold uppercase">Saldo a favor:</label>
+              <input v-model.number="form.saldo_favor" @input="alCambiarSaldoFavor" type="number" step="0.01" min="0"
+                placeholder="0.00" title="Lo que el cliente depositó de más"
+                class="w-40 border border-yellow-300 bg-yellow-50 rounded-lg px-3 py-2 text-xl font-bold text-yellow-800 text-right focus:outline-none focus:border-yellow-500 disabled:bg-gray-100 disabled:cursor-not-allowed">
             </div>
             <div class="flex items-center gap-4 bg-yellow-100 border border-yellow-200 px-6 py-3 rounded-lg ml-auto">
               <span class="text-base text-yellow-700 font-bold uppercase">Suma Total:</span>
-              <span class="text-3xl font-black text-yellow-600">{{ formatearDinero(sumaTotal) }}</span>
+              <span class="text-3xl font-black text-yellow-600">{{ formatearDinero(sumaTotal + saldoFavor) }}</span>
             </div>
           </div>
-
         </div>
       </div>
 
-      <!-- 5. FOOTER: shrink-0 (o flex-none) para que se ancle al fondo -->
-      <div class="px-8 py-6 border-t border-gray-200 flex justify-end gap-6 bg-gray-100 shrink-0 z-10">
+      <div class="px-6 py-4 border-t border-gray-200 flex justify-end gap-4 bg-gray-100 shrink-0 z-10">
         <button @click="$emit('close')"
-          class="px-8 py-4 rounded-lg bg-gray-200 text-gray-700 text-xl font-bold hover:bg-gray-300 transition-colors shadow-sm">
+          class="px-7 py-3 rounded-lg bg-gray-200 text-gray-700 text-lg font-bold hover:bg-gray-300 transition-colors shadow-sm">
           Cancelar
         </button>
         <button @click="guardarIngreso" :disabled="isSubmitting"
-          :class="['px-8 py-4 rounded-lg text-white text-xl font-bold transition-colors shadow-sm', isSubmitting ? 'bg-gray-400 cursor-not-allowed' : 'bg-green-600 hover:bg-green-700']">
-          {{ isSubmitting ? 'Guardando...' : 'Guardar Nuevo Ingreso' }}
+          :class="['px-7 py-3 rounded-lg text-white text-lg font-bold transition-colors shadow-sm', isSubmitting ? 'bg-gray-400 cursor-not-allowed' : 'bg-green-600 hover:bg-green-700']">
+          {{ isSubmitting ? 'Guardando...' : (form.id ? 'Guardar cambios' : 'Guardar Nuevo Ingreso') }}
         </button>
       </div>
 
@@ -352,6 +353,74 @@ import 'vue-multiselect/dist/vue-multiselect.min.css';
 import VueCtkDateTimePicker from 'vue-ctk-date-time-picker';
 import 'vue-ctk-date-time-picker/dist/vue-ctk-date-time-picker.css';
 import { filtrarBancos } from '../../utils/bancosPorSucursal';
+
+// Columnas del desglose por tipo de ingreso (mismas que ModalDesgloseIngreso.vue)
+const CONCEPTOS_POR_TIPO = {
+  manzanillo: [
+    { key: 'anticipo', label: 'Anticipo' },
+    { key: 'garantias', label: 'Garantías' },
+    { key: 'desglose_naviera', label: 'Desg. naviera' },
+    { key: 'impuestos', label: 'Impuestos' },
+    { key: 'flete', label: 'Alm / Flete' },
+    { key: 'monto_cfdi', label: 'Honorarios' }
+  ],
+  intshipperts: [
+    { key: 'flete', label: 'Factura Intshipperts' },
+    { key: 'anticipo', label: 'ALMAN' }
+  ],
+  transportactics: [
+    { key: 'flete', label: 'Flete (XML)' },
+    { key: 'pago_proveedor', label: 'Pago proveedor' },
+    { key: 'ganancia', label: 'Ganancia' }
+  ],
+  general: [
+    { key: 'monto_cfdi', label: 'Honorarios' },
+    { key: 'impuestos', label: 'Impuestos' },
+    { key: 'eci', label: 'ECI' },
+    { key: 'maniobras', label: 'Maniobras' },
+    { key: 'flete', label: 'Flete' },
+    { key: 'muestras', label: 'Muestras' },
+    { key: 'llc', label: 'LLC' }
+  ]
+};
+
+// Conceptos que suman al Total GPC de cada operación
+const CONCEPTOS_GPC = {
+  manzanillo: ['anticipo', 'garantias', 'desglose_naviera', 'impuestos', 'flete'],
+  intshipperts: [],
+  transportactics: [],
+  general: ['impuestos', 'eci', 'maniobras', 'flete', 'muestras', 'llc']
+};
+
+const CAMPOS_NUMERICOS = [
+  'monto_cfdi', 'anticipo', 'impuestos', 'eci', 'maniobras', 'flete', 'muestras',
+  'llc', 'llc_usd', 'garantias', 'desglose_naviera', 'pago_proveedor', 'ganancia'
+];
+
+// Lo que devuelve buscar-sheet para cada concepto del renglón
+const CAMPO_BUSQUEDA = {
+  monto_cfdi: 'honorarios',
+  anticipo: 'anticipo',
+  impuestos: 'impuestos',
+  eci: 'eci',
+  maniobras: 'maniobras',
+  flete: 'flete',
+  muestras: 'muestras',
+  llc: 'llc',
+  llc_usd: 'llc_usd',
+  garantias: 'garantias',
+  desglose_naviera: 'desglose_naviera',
+  pago_proveedor: 'pago_proveedor',
+  ganancia: 'ganancia'
+};
+
+const CAMPOS_PROVEEDOR = [
+  'proveedor_maniobras', 'factura_maniobras', 'proveedor_flete', 'factura_flete',
+  'proveedor_muestras', 'factura_muestras', 'proveedor_llc', 'factura_llc'
+];
+
+let contadorUid = 0;
+
 export default {
   name: 'ModalNuevoIngreso',
   components: { Multiselect, VueCtkDateTimePicker },
@@ -364,17 +433,18 @@ export default {
     return {
       clientesLocales: [],
       isSubmitting: false,
-      depositoDesdeAbonos: false,
       cargandoSheet: false,
       pedimentosSheet: [],
       tiposComprobanteArray: ['CFDI'],
       checkTransportactics: false,
       checkIntshipperts: false,
+      // Renglones del desglose por operación
+      filas: [],
+      // Dividir un anticipo entre contenedores (Manzanillo)
+      division: { abierta: false, texto: '', cantidad: null },
+      anticipoDividido: false,
       form: {
         sucursal_origen: null,
-        anticipo: null,
-        garantias: null,
-        desglose_naviera: null,
         banco_receptor: null,
         fecha: null,
         cliente: null,
@@ -385,32 +455,11 @@ export default {
         operacion_id: null,
         operation_type: null,
         monto_deposito: null,
-        pago_proveedor: null,
-        ganancia: null,
-        honorarios: null,
-        impuestos: null,
-        eci: null,
-        maniobras: null,
-        flete: null,
-        muestras: null,
-        llc: null,
-        llc_usd: null,
-        proveedor_maniobras: null,
-        factura_maniobras: null,
-        detalle_maniobras: [],
-        proveedor_flete: null,
-        factura_flete: null,
-        proveedor_muestras: null,
-        factura_muestras: null,
-        proveedor_llc: null,
-        factura_llc: null,
         // Pagos parciales
         facturas_honorarios: [],
         notas_cargo: [],
-        conceptos_gpc_base: null,
         metodo_pago: null,
-        saldo_favor: 0,
-        saldo_favor_nota: ''
+        saldo_favor: 0
       },
       opcionesReferenciasPredefinidas: [
         'Depósito de garantías',
@@ -424,8 +473,8 @@ export default {
         'Pendiente desglose',
         'Saldos a favor',
         'Pago devuelto / Pago rechazado'
-      ],
-    }
+      ]
+    };
   },
   computed: {
     sucursalSeleccionada() {
@@ -455,18 +504,102 @@ export default {
     },
 
     // ==========================================
+    // DESGLOSE POR OPERACIÓN
+    // ==========================================
+    tipo() {
+      if (this.esTransportactics) {
+        return 'transportactics';
+      }
+      if (this.esIntshipperts) {
+        return 'intshipperts';
+      }
+      if (this.esManzanillo) {
+        return 'manzanillo';
+      }
+      return 'general';
+    },
+    conceptos() {
+      return CONCEPTOS_POR_TIPO[this.tipo];
+    },
+    conceptosGpc() {
+      return CONCEPTOS_GPC[this.tipo];
+    },
+    mostrarGpc() {
+      return this.tipo === 'manzanillo' || this.tipo === 'general';
+    },
+    // Concepto del renglón donde va la factura (honorarios; flete en Transportactics / Intshipperts)
+    campoFacturaFila() {
+      return (this.esTransportactics || this.esIntshipperts) ? 'flete' : 'monto_cfdi';
+    },
+    sumas() {
+      const totales = {};
+      CAMPOS_NUMERICOS.forEach(campo => {
+        totales[campo] = this.redondear2(this.filas.reduce((acc, f) => acc + this.aNumero(f[campo]), 0));
+      });
+      return totales;
+    },
+    totalGPC() {
+      return this.redondear2(this.conceptosGpc.reduce((acc, k) => acc + this.sumas[k], 0));
+    },
+    totalHonorarios() {
+      if (this.esTransportactics) {
+        return this.sumas.flete;
+      }
+      if (this.esIntshipperts) {
+        return this.redondear2(this.sumas.flete + this.sumas.anticipo);
+      }
+      return this.sumas.monto_cfdi;
+    },
+    sumaTotal() {
+      return this.redondear2(this.totalGPC + this.totalHonorarios);
+    },
+    // Renglones pegados en "Dividir anticipo": [{ referencia, monto|null }]
+    contenedoresPegados() {
+      return String(this.division.texto || '')
+        .split(/\r?\n/)
+        .map(linea => this.leerLineaContenedor(linea))
+        .filter(Boolean);
+    },
+    totalContenedores() {
+      return this.contenedoresPegados.length || Math.max(0, parseInt(this.division.cantidad, 10) || 0);
+    },
+    resumenDivision() {
+      const n = this.totalContenedores;
+      if (!n) {
+        return 'Pega los contenedores o indica cuántos son.';
+      }
+      const conMonto = this.contenedoresPegados.length > 0 && this.contenedoresPegados.every(c => c.monto > 0);
+      if (conMonto) {
+        const suma = this.contenedoresPegados.reduce((acc, c) => acc + c.monto, 0);
+        return `${n} contenedor(es) con su monto, suma ${this.formatearDinero(suma)}`;
+      }
+      const deposito = this.aNumero(this.form.monto_deposito);
+      if (deposito <= 0) {
+        return `${n} contenedor(es). Captura el monto del depósito para dividirlo.`;
+      }
+      return `${n} contenedor(es) × ${this.formatearDinero(Math.floor((deposito / n) * 100) / 100)}`;
+    },
+    saldoFavor() {
+      return this.aNumero(this.form.saldo_favor);
+    },
+    diferencia() {
+      return this.redondear2(this.aNumero(this.form.monto_deposito) - (this.sumaTotal + this.saldoFavor));
+    },
+    estiloDiferencia() {
+      if (Math.abs(this.diferencia) < 0.01) {
+        return { caja: 'bg-green-50 border-green-200', etiqueta: 'text-green-600', monto: 'text-green-700' };
+      }
+      if (this.diferencia > 0) {
+        return { caja: 'bg-yellow-50 border-yellow-200', etiqueta: 'text-yellow-700', monto: 'text-yellow-800' };
+      }
+      return { caja: 'bg-red-50 border-red-200', etiqueta: 'text-red-600', monto: 'text-red-700' };
+    },
+
+    // ==========================================
     // PAGOS PARCIALES
     // ==========================================
-    // Transportactics e Intshipperts también llevan pagos parciales (su factura viene en flete)
     tieneFacturasHonorarios() {
       return Array.isArray(this.form.facturas_honorarios) && this.form.facturas_honorarios.length > 0;
-    },
-    // Campo del formulario que se llena con la suma de los abonos a las facturas
-    campoFactura() {
-      return (this.esTransportactics || this.esIntshipperts) ? 'flete' : 'honorarios';
-    },
-    tituloCampoFactura() {
-      return this.tieneFacturasHonorarios ? 'Suma de los abonos a las facturas' : '';
     },
     tituloSeccionFacturas() {
       if (this.esTransportactics) {
@@ -491,21 +624,22 @@ export default {
       }
       return ['impuestos', 'eci', 'maniobras', 'flete', 'muestras', 'llc'];
     },
-    tituloConceptoNota() {
-      return this.tieneNotasCargo ? 'Se calcula con el abono a la nota de cargo' : '';
-    },
     // Tablas de documentos: primero la nota de cargo, después los honorarios
     seccionesDocumentos() {
+      const alCambiar = (lista) => (limitar) => {
+        if (limitar) {
+          this.limitarAbonos(lista);
+        }
+        this.aplicarPagosParciales();
+        this.sincronizarDepositoConAbonos();
+      };
       const secciones = [];
       if (this.tieneNotasCargo) {
         secciones.push({
           llave: 'nc',
           titulo: 'Nota de cargo (GPC)',
           documentos: this.form.notas_cargo,
-          alCambiar: (limitar) => {
-            this.recalcularGpcDesdeNotas(limitar);
-            this.sincronizarDepositoConAbonos();
-          }
+          alCambiar: alCambiar(this.form.notas_cargo)
         });
       }
       if (this.tieneFacturasHonorarios) {
@@ -513,10 +647,7 @@ export default {
           llave: 'fh',
           titulo: this.tituloSeccionFacturas,
           documentos: this.form.facturas_honorarios,
-          alCambiar: (limitar) => {
-            this.recalcularHonorariosDesdeFacturas(limitar);
-            this.sincronizarDepositoConAbonos();
-          }
+          alCambiar: alCambiar(this.form.facturas_honorarios)
         });
       }
       return secciones;
@@ -542,47 +673,6 @@ export default {
       });
     },
 
-    totalHonorarios() {
-      const flete = Number(this.form.flete) || 0;
-      const anticipo = Number(this.form.anticipo) || 0;
-      const honorarios = Number(this.form.honorarios) || 0;
-
-      if (this.esTransportactics) {
-        return flete;
-      }
-      if (this.esIntshipperts) {
-        return flete + anticipo;
-      }
-      return honorarios;
-    },
-
-    totalGPC() {
-      const impuestos = Number(this.form.impuestos) || 0;
-      const eci = Number(this.form.eci) || 0;
-      const maniobras = Number(this.form.maniobras) || 0;
-      const flete = Number(this.form.flete) || 0;
-      const muestras = Number(this.form.muestras) || 0;
-      const llc = Number(this.form.llc) || 0;
-      const anticipo = Number(this.form.anticipo) || 0;
-      const garantias = Number(this.form.garantias) || 0;
-      const naviera = Number(this.form.desglose_naviera) || 0;
-
-      if (this.esTransportactics) {
-        // En Transportactics, el flete es Honorarios; todos los demás gastos forman GPC
-        return impuestos + eci + maniobras + muestras + llc + anticipo + garantias + naviera;
-      }
-      if (this.esIntshipperts) {
-        // En Intshipperts, flete + anticipo son Honorarios; el resto suma como GPC
-        return impuestos + eci + maniobras + muestras + llc + garantias + naviera;
-      }
-      if (this.esManzanillo) {
-        return impuestos + flete + anticipo + garantias + naviera;
-      }
-
-      // Resto de sucursales
-      return impuestos + eci + maniobras + flete + muestras + llc;
-    },
-
     sucursalReal() {
       let s = String(this.sucursalSeleccionada).toUpperCase();
 
@@ -593,10 +683,6 @@ export default {
       }
 
       return s;
-    },
-
-    sumaTotal() {
-      return this.totalGPC + this.totalHonorarios;
     },
 
     opcionesReferenciasCombinadas() {
@@ -661,10 +747,9 @@ export default {
       this.checkTransportactics = false;
       this.checkIntshipperts = false;
 
-      // Los documentos encontrados pertenecen a la sucursal anterior
-      this.form.facturas_honorarios = [];
-      this.form.notas_cargo = [];
-      this.form.conceptos_gpc_base = null;
+      // Los documentos y el desglose pertenecen a la sucursal anterior
+      this.limpiarDocumentos();
+      this.reiniciarFilas();
 
       if (newVal && newVal !== oldVal) {
         this.cargarListaPedimentos();
@@ -673,12 +758,14 @@ export default {
     checkTransportactics(newVal, oldVal) {
       if (newVal !== oldVal) {
         this.limpiarDocumentos();
+        this.reiniciarFilas();
         this.cargarListaPedimentos();
       }
     },
     checkIntshipperts(newVal, oldVal) {
       if (newVal !== oldVal) {
         this.limpiarDocumentos();
+        this.reiniciarFilas();
         this.cargarListaPedimentos();
       }
     },
@@ -688,6 +775,9 @@ export default {
       }
     },
     'form.referenciasObj': function (newVal) {
+      // Cada referencia es un renglón del desglose
+      this.sincronizarFilasConReferencias(newVal || []);
+
       if (!this.form.cliente && newVal && newVal.length > 0) {
         // Tomamos la última referencia seleccionada
         const refSeleccionada = newVal[newVal.length - 1];
@@ -734,23 +824,448 @@ export default {
     }
   },
   methods: {
-    // Se llama desde el input de abono de cualquiera de las dos tablas
-    alCambiarAbono(tipo, limitar) {
-      if (tipo === 'nc') {
-        this.recalcularGpcDesdeNotas(limitar);
-      } else {
-        this.recalcularHonorariosDesdeFacturas(limitar);
-      }
-      this.sincronizarDepositoConAbonos();
-    },    
+    // ==========================================
+    // RENGLONES DEL DESGLOSE
+    // ==========================================
+    aNumero(valor) {
+      const n = parseFloat(String(valor === null || valor === undefined ? '' : valor).replace(/[$,]/g, ''));
+      return isNaN(n) ? 0 : n;
+    },
 
-        // Depósito = desglose (GPC + honorarios) + saldo a favor
+    textoReferencia(ref) {
+      if (typeof ref === 'object' && ref !== null) {
+        return String(ref.folio || ref.label || ref.referencia || ref.pedimento || '').trim();
+      }
+      return String(ref || '').trim();
+    },
+
+    nuevaFila(referencia, deReferencia) {
+      const fila = {
+        _uid: ++contadorUid,
+        _deReferencia: !!deReferencia, // nació de "Folios / pedimentos"
+        _baseAgregada: false,          // montos tomados de los totales de la búsqueda (una sola operación)
+        _manual: {},                   // celdas que el usuario escribió (no las recalculan los abonos)
+        _base: {},                     // montos completos de la búsqueda, antes de los abonos
+        referencia: referencia || '',
+        operacion_id: null,
+        operacion_type: 'GENERICO',
+        pedimento: '',
+        folio_factura: '',
+        honorarios_facturado: 0,
+        gpc_facturado: 0,
+        detalle_maniobras: []
+      };
+      CAMPOS_NUMERICOS.forEach(campo => {
+        fila[campo] = 0;
+      });
+      CAMPOS_PROVEEDOR.forEach(campo => {
+        fila[campo] = null;
+      });
+      return fila;
+    },
+
+    reiniciarFilas() {
+      this.anticipoDividido = false;
+      this.filas = (this.form.referenciasObj || []).map(ref => this.nuevaFila(this.textoReferencia(ref), true));
+    },
+
+    // Agrega un renglón por cada referencia nueva y quita los de referencias eliminadas
+    sincronizarFilasConReferencias(referencias) {
+      const textos = referencias.map(r => this.textoReferencia(r)).filter(Boolean);
+      const claves = new Set(textos.map(t => t.toUpperCase()));
+
+      this.filas = this.filas.filter(f => !f._deReferencia || claves.has(String(f.referencia).trim().toUpperCase()) || f._renombrada);
+
+      const existentes = new Set(this.filas.map(f => String(f.referencia).trim().toUpperCase()));
+      textos.forEach(texto => {
+        if (!existentes.has(texto.toUpperCase())) {
+          this.filas.push(this.nuevaFila(texto, true));
+          existentes.add(texto.toUpperCase());
+        }
+      });
+    },
+
+    // ==========================================
+    // DIVIDIR ANTICIPO ENTRE CONTENEDORES
+    // ==========================================
+    abrirDivision() {
+      this.division.abierta = true;
+    },
+
+    // Una línea pegada de Excel → { referencia, monto }
+    leerLineaContenedor(linea) {
+      const celdas = String(linea || '').split(/\t|\s{2,}|;/).map(c => c.trim()).filter(Boolean);
+      if (celdas.length === 0) {
+        return null;
+      }
+      const texto = celdas.join(' ').toUpperCase();
+      // Encabezados
+      if (/\bCONTENEDOR\b|\bCODIGO\b|\bCÓDIGO\b/.test(texto)) {
+        return null;
+      }
+
+      const esFecha = c => /^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(c);
+      const esMonto = c => /^\$?\s*[\d,]+(\.\d{1,2})?$/.test(c);
+      const esContenedor = c => /^[A-Z]{4}\s?\d{6,7}$/i.test(c);
+
+      let monto = null;
+      const montos = celdas.filter(esMonto);
+      if (montos.length) {
+        monto = this.aNumero(montos[montos.length - 1]);
+      }
+
+      const utiles = celdas.filter(c => !esFecha(c) && !esMonto(c));
+      if (utiles.length === 0) {
+        return null; // renglón de total
+      }
+
+      const contenedor = utiles.find(esContenedor);
+      let referencia;
+      if (contenedor) {
+        // Código (POV1495, PRC190...): primera celda corta con letras y números que no es el contenedor
+        const codigo = utiles.find(c => c !== contenedor && c.length <= 12 && /\d/.test(c) && /[A-Z]/i.test(c));
+        referencia = (codigo ? `${codigo} - ` : '') + contenedor.toUpperCase().replace(/\s/g, '');
+      } else {
+        referencia = utiles.join(' - ');
+      }
+
+      return { referencia: referencia.toUpperCase(), monto: monto > 0 ? monto : null };
+    },
+
+    async aplicarDivision() {
+      const n = this.totalContenedores;
+      if (!n) {
+        return;
+      }
+
+      const pegados = this.contenedoresPegados;
+      const conMonto = pegados.length > 0 && pegados.every(c => c.monto > 0);
+      const deposito = this.redondear2(this.aNumero(this.form.monto_deposito));
+
+      if (!conMonto && deposito <= 0) {
+        return Swal.fire('Atención', 'Captura el monto del depósito para dividirlo entre los contenedores.', 'warning');
+      }
+
+      // Si ya hay montos capturados, confirmar antes de reemplazar
+      if (this.sumaTotal > 0) {
+        const r = await Swal.fire({
+          title: '¿Reemplazar el desglose?',
+          text: `Se quitarán los ${this.filas.length} renglón(es) actuales y se crearán ${n} con el anticipo dividido.`,
+          icon: 'question',
+          showCancelButton: true,
+          confirmButtonText: 'Sí, reemplazar',
+          cancelButtonText: 'Cancelar',
+          reverseButtons: true
+        });
+        if (!r.isConfirmed) {
+          return;
+        }
+      }
+
+      // Partes iguales en centavos; los centavos que sobren van en el último renglón
+      const centavos = Math.round(deposito * 100);
+      const base = Math.floor(centavos / n);
+      const sobrante = centavos - base * n;
+
+      const filas = [];
+      for (let i = 0; i < n; i++) {
+        const pegado = pegados[i] || null;
+        // Ligado a "Folios / pedimentos": si se quita la etiqueta se quita el renglón y viceversa
+        const fila = this.nuevaFila(pegado ? pegado.referencia : `CONTENEDOR ${i + 1}`, true);
+        fila.anticipo = conMonto
+          ? this.redondear2(pegado.monto)
+          : (base + (i === n - 1 ? sobrante : 0)) / 100;
+        this.$set(fila._manual, 'anticipo', true);
+        filas.push(fila);
+      }
+
+      // "Folios / pedimentos" se llena con los contenedores (uno por renglón)
+      this.limpiarDocumentos();
+      this.filas = filas;
+      this.form.referenciasObj = filas.map(f => ({ label: f.referencia, folio: f.referencia }));
+      this.anticipoDividido = true;
+
+      if (conMonto) {
+        this.recalcularSaldoFavorDesdeDeposito();
+      } else {
+        this.$set(this.form, 'saldo_favor', 0);
+      }
+
+      this.division = { abierta: false, texto: '', cantidad: null };
+      Swal.fire({ title: 'Anticipo dividido', text: `Se generaron ${n} renglón(es).`, icon: 'success', timer: 2000, showConfirmButton: false });
+    },
+
+    agregarFilaManual() {
+      this.filas.push(this.nuevaFila('', false));
+    },
+
+    eliminarFila(index) {
+      const fila = this.filas[index];
+      this.filas.splice(index, 1);
+      if (fila && fila._deReferencia) {
+        const clave = String(fila.referencia).trim().toUpperCase();
+        this.form.referenciasObj = (this.form.referenciasObj || [])
+          .filter(r => this.textoReferencia(r).toUpperCase() !== clave);
+      }
+      this.recalcularSaldoFavorDesdeDeposito();
+    },
+
+    etiquetaOperacion(fila) {
+      const tipo = String(fila.operacion_type || '').toUpperCase();
+      if (fila.operacion_id && tipo.includes('IMPORT')) {
+        return `Importación #${fila.operacion_id}`;
+      }
+      if (fila.operacion_id && tipo.includes('EXPORT')) {
+        return `Exportación #${fila.operacion_id}`;
+      }
+      if (fila.operacion_id) {
+        return `Operación #${fila.operacion_id}`;
+      }
+      return 'Sin operación vinculada';
+    },
+
+    gpcFila(fila) {
+      return this.redondear2(this.conceptosGpc.reduce((acc, k) => acc + this.aNumero(fila[k]), 0));
+    },
+
+    // Celdas que se calculan solas: ganancia y lo que sale de los abonos a factura / nota
+    esCeldaCalculada(fila, campo) {
+      if (campo === 'ganancia') {
+        return true;
+      }
+      if (campo === this.campoFacturaFila && this.documentoDeFolio(this.form.facturas_honorarios, fila.folio_factura)) {
+        return true;
+      }
+      return this.tieneNotasCargo && this.conceptosNotaCargo.includes(campo)
+        && !!this.documentoDeFolio(this.form.notas_cargo, fila.folio_factura);
+    },
+
+    tituloCelda(fila, campo) {
+      if (campo === 'ganancia') {
+        return 'Flete menos pago a proveedor';
+      }
+      if (this.esCeldaCalculada(fila, campo)) {
+        const origen = campo === this.campoFacturaFila ? 'el abono a la factura de este folio' : 'el abono a la nota de cargo';
+        return fila._manual[campo]
+          ? `Modificado a mano (ya no se recalcula con ${origen})`
+          : `Se calcula con ${origen}; puedes corregirlo`;
+      }
+      return '';
+    },
+
+    claseCelda(fila, campo) {
+      // Calculada (abonos / ganancia): se puede corregir; si se modificó a mano se marca en ámbar
+      if (this.esCeldaCalculada(fila, campo)) {
+        return fila._manual[campo]
+          ? 'bg-amber-50 border-amber-300 text-gray-800'
+          : 'bg-blue-50 border-blue-200 text-gray-800';
+      }
+      return this.aNumero(fila[campo]) > 0
+        ? 'bg-emerald-50 border-emerald-300 text-gray-800'
+        : 'border-gray-300 text-gray-800';
+    },
+
+    editarCelda(fila, campo) {
+      this.$set(fila._manual, campo, true);
+      if (this.esTransportactics && campo !== 'ganancia' && !fila._manual.ganancia) {
+        fila.ganancia = this.redondear2(this.aNumero(fila.flete) - this.aNumero(fila.pago_proveedor));
+      }
+    },
+
+    // ==========================================
+    // CONSTRUCCIÓN DEL DESGLOSE DESDE LA BÚSQUEDA
+    // ==========================================
+    obtenerFolioLimpio(val) {
+      if (!val) {
+        return '';
+      }
+      let str = String(val).trim().toUpperCase();
+
+      const matchPedimento = str.match(/(?:\d{4}\s*-\s*)?(\d{7})/);
+      if (matchPedimento) {
+        return matchPedimento[1];
+      }
+
+      str = str.replace('F-', '');
+      const partes = str.split(' - ');
+      if (partes.length >= 3) {
+        str = partes[1].trim();
+      } else if (partes.length === 2) {
+        str = partes[0].trim();
+      }
+      if (str.includes('/')) {
+        str = str.split('/')[0].trim();
+      }
+      return str;
+    },
+
+    // Operación de la búsqueda que corresponde al texto de la referencia
+    buscarOperacion(textoOriginal, lista) {
+      const folioLimpio = this.obtenerFolioLimpio(textoOriginal);
+      const textoUpper = String(textoOriginal).toUpperCase().trim();
+
+      return (lista || []).find(o => {
+        if (!o) {
+          return false;
+        }
+        const oFolioLimpio = this.obtenerFolioLimpio(o.folio || o.referencia || o.pedimento || o.id);
+        const oFolioRaw = String(o.folio || o.referencia || o.label || '').toUpperCase().trim();
+        const oPedimento = (String(o.pedimento || '').match(/\d{7}/) || [])[0] || '';
+
+        return (folioLimpio && oFolioLimpio && (folioLimpio === oFolioLimpio || oFolioLimpio.includes(folioLimpio) || folioLimpio.includes(oFolioLimpio))) ||
+          (oFolioRaw && (oFolioRaw === textoUpper || textoUpper.includes(oFolioRaw) || oFolioRaw.includes(textoUpper))) ||
+          (oPedimento !== '' && textoUpper.includes(oPedimento));
+      }) || null;
+    },
+
+    // Monto de un concepto en lo que devolvió la búsqueda (operación o totales)
+    montoDe(fuente, campo) {
+      if (!fuente) {
+        return 0;
+      }
+      if (campo === 'monto_cfdi') {
+        const valor = fuente.monto_cfdi !== undefined && fuente.monto_cfdi !== null ? fuente.monto_cfdi : fuente.honorarios;
+        return this.aNumero(valor);
+      }
+      return this.aNumero(fuente[CAMPO_BUSQUEDA[campo]]);
+    },
+
+    construirFilas(datos) {
+      const operaciones = Array.isArray(datos.operaciones) ? datos.operaciones : [];
+      const sheet = Array.isArray(this.pedimentosSheet) ? this.pedimentosSheet : [];
+
+      // Las capturadas a mano con "Agregar operación" se quedan
+      const manuales = this.filas.filter(f => !f._deReferencia);
+
+      const nuevas = (this.form.referenciasObj || []).map(ref => {
+        const texto = this.textoReferencia(ref);
+        const fila = this.nuevaFila(texto, true);
+        const op = this.buscarOperacion(texto, operaciones) || this.buscarOperacion(texto, sheet);
+
+        if (op) {
+          const opId = op.operacion_id || op.id || op.pedimento_id || null;
+          fila.operacion_id = opId && !isNaN(opId) ? Number(opId) : null;
+          fila.operacion_type = op.operation_type || op.operacion_type || op.type || 'GENERICO';
+          fila.pedimento = op.pedimento || '';
+          fila.folio_factura = this.claveFolio(op.folio_factura || op.folio);
+          fila.honorarios_facturado = this.aNumero(op.honorarios_facturado);
+          fila.gpc_facturado = this.aNumero(op.gpc_facturado);
+          fila.detalle_maniobras = op.detalle_maniobras || [];
+          CAMPOS_PROVEEDOR.forEach(campo => {
+            fila[campo] = op[campo] || null;
+          });
+          CAMPOS_NUMERICOS.forEach(campo => {
+            fila._base[campo] = this.montoDe(op, campo);
+          });
+          if (this.esTransportactics && !fila._base.flete) {
+            fila._base.flete = this.aNumero(op.monto_cfdi);
+          }
+        }
+        // Sin folio en la operación: el primero de folio_sc
+        if (!fila.folio_factura && datos.folio_sc) {
+          const primerFolio = this.claveFolio(String(datos.folio_sc).split(',')[0]);
+          fila.folio_factura = primerFolio.length === 7 ? '' : primerFolio;
+        }
+        return fila;
+      });
+
+      if (nuevas.length === 1) {
+        // Una sola operación: se usan los totales de la búsqueda (honorarios ya sin lo abonado antes)
+        const fila = nuevas[0];
+        fila._baseAgregada = true;
+        CAMPOS_NUMERICOS.filter(campo => campo !== 'monto_cfdi').forEach(campo => {
+          fila._base[campo] = this.montoDe(datos, campo);
+        });
+        fila._base.monto_cfdi = this.aNumero(datos.honorarios);
+        if (this.esTransportactics) {
+          fila._base.flete = this.aNumero(datos.flete || datos.honorarios);
+          fila._base.monto_cfdi = 0;
+        }
+        fila.detalle_maniobras = datos.detalle_maniobras || fila.detalle_maniobras;
+        CAMPOS_PROVEEDOR.forEach(campo => {
+          fila[campo] = datos[campo] || fila[campo];
+        });
+      } else if (nuevas.length > 1) {
+        // Concepto que solo viene en el total (p. ej. Alm/Flete en Manzanillo): va en el primer renglón
+        CAMPOS_NUMERICOS.forEach(campo => {
+          const sumaFilas = nuevas.reduce((acc, f) => acc + this.aNumero(f._base[campo]), 0);
+          const total = campo === 'monto_cfdi' ? this.aNumero(datos.honorarios) : this.aNumero(datos[CAMPO_BUSQUEDA[campo]]);
+          if (sumaFilas === 0 && total > 0) {
+            nuevas[0]._base[campo] = total;
+          }
+        });
+      }
+
+      nuevas.forEach(fila => {
+        CAMPOS_NUMERICOS.forEach(campo => {
+          fila[campo] = this.redondear2(fila._base[campo] || 0);
+        });
+        if (this.esTransportactics) {
+          fila.ganancia = this.redondear2(fila.flete - fila.pago_proveedor);
+        }
+      });
+
+      this.filas = nuevas.concat(manuales);
+      this.aplicarPagosParciales();
+    },
+
+    // Abonos a facturas y notas de cargo → montos de cada renglón
+    aplicarPagosParciales() {
+      const facturas = this.tieneFacturasHonorarios ? this.form.facturas_honorarios : [];
+      const notas = this.tieneNotasCargo ? this.form.notas_cargo : [];
+
+      // Factor de todas las notas (para el renglón armado con los totales de la búsqueda)
+      const totalFacturadoNotas = notas.reduce((acc, n) => acc + this.aNumero(n.total_facturado), 0);
+      const totalAbonoNotas = notas.reduce((acc, n) => acc + this.aNumero(n.abono), 0);
+      const factorTotalNotas = totalFacturadoNotas > 0 ? totalAbonoNotas / totalFacturadoNotas : 0;
+
+      const foliosConAbono = new Set();
+
+      this.filas.forEach(fila => {
+        // Factura: el renglón lleva lo abonado, una sola vez por folio
+        const factura = this.documentoDeFolio(facturas, fila.folio_factura);
+        if (factura) {
+          const clave = this.claveFolio(fila.folio_factura);
+          if (!fila._manual[this.campoFacturaFila]) {
+            fila[this.campoFacturaFila] = foliosConAbono.has(clave) ? 0 : this.redondear2(this.aNumero(factura.abono));
+          }
+          foliosConAbono.add(clave);
+          if (factura.total_facturado) {
+            fila.honorarios_facturado = this.aNumero(factura.total_facturado);
+          }
+        }
+
+        // Nota de cargo: los conceptos se prorratean con lo abonado
+        const nota = this.documentoDeFolio(notas, fila.folio_factura);
+        if (nota) {
+          const multiplicador = fila._baseAgregada ? factorTotalNotas : this.multiplicadorNota(nota);
+          this.conceptosNotaCargo.forEach(k => {
+            if (!fila._manual[k]) {
+              fila[k] = this.redondear2(this.aNumero(fila._base[k]) * multiplicador);
+            }
+          });
+          if (nota.total_facturado) {
+            fila.gpc_facturado = this.aNumero(nota.total_facturado);
+          }
+        }
+
+        if (this.esTransportactics && !fila._manual.ganancia) {
+          fila.ganancia = this.redondear2(this.aNumero(fila.flete) - this.aNumero(fila.pago_proveedor));
+        }
+      });
+    },
+
+    // ==========================================
+    // DEPÓSITO Y SALDO A FAVOR
+    // ==========================================
+    // Depósito = desglose (GPC + honorarios) + saldo a favor
     sincronizarDepositoConAbonos() {
-      const nuevoDeposito = this.redondear2(this.sumaTotal + (Number(this.form.saldo_favor) || 0));
+      const nuevoDeposito = this.redondear2(this.sumaTotal + this.saldoFavor);
       if (Number(this.form.monto_deposito) !== nuevoDeposito) {
         this.$set(this.form, 'monto_deposito', nuevoDeposito);
       }
     },
+
     // El usuario escribe en Monto depósito: se reparte en los documentos y el sobrante es saldo a favor
     alCambiarDeposito() {
       if (this.tieneNotasCargo || this.tieneFacturasHonorarios) {
@@ -761,20 +1276,56 @@ export default {
 
     recalcularSaldoFavorDesdeDeposito() {
       if (this.sumaTotal <= 0) {
-        this.$set(this.form, 'saldo_favor', 0);
         return;
       }
-      const sobrante = this.redondear2((Number(this.form.monto_deposito) || 0) - this.sumaTotal);
+      const sobrante = this.redondear2(this.aNumero(this.form.monto_deposito) - this.sumaTotal);
       this.$set(this.form, 'saldo_favor', sobrante > 0 ? sobrante : 0);
     },
 
     // El usuario escribe en Saldo a favor: se suma al depósito
     alCambiarSaldoFavor() {
-      if ((Number(this.form.saldo_favor) || 0) < 0) {
+      if (this.saldoFavor < 0) {
         this.$set(this.form, 'saldo_favor', 0);
       }
       this.sincronizarDepositoConAbonos();
     },
+
+    // Reparte el depósito: primero la nota de cargo, después la factura
+    repartirDepositoEnFacturas() {
+      let disponible = Math.max(0, this.redondear2(this.aNumero(this.form.monto_deposito)));
+
+      if (this.tieneNotasCargo) {
+        this.form.notas_cargo.forEach(n => {
+          const abono = Math.min(disponible, this.aNumero(n.pendiente));
+          n.abono = this.redondear2(abono);
+          disponible = this.redondear2(disponible - abono);
+        });
+        this.aplicarPagosParciales();
+
+        // GPC que no forma parte de la nota (p. ej. Alm / Flete en Manzanillo o renglones sin nota)
+        const gpcNotas = this.filas.reduce((acc, f) => {
+          if (!this.documentoDeFolio(this.form.notas_cargo, f.folio_factura)) {
+            return acc;
+          }
+          return acc + this.conceptosNotaCargo.reduce((s, k) => s + this.aNumero(f[k]), 0);
+        }, 0);
+        disponible = Math.max(0, this.redondear2(disponible - (this.totalGPC - gpcNotas)));
+      } else {
+        // Todo lo que no es la factura (GPC; en Intshipperts también el ALMAN)
+        const otros = this.sumaTotal - this.sumas[this.campoFacturaFila];
+        disponible = Math.max(0, this.redondear2(disponible - otros));
+      }
+
+      if (this.tieneFacturasHonorarios) {
+        this.form.facturas_honorarios.forEach(f => {
+          const abono = Math.min(disponible, this.aNumero(f.pendiente));
+          f.abono = this.redondear2(abono);
+          disponible = this.redondear2(disponible - abono);
+        });
+        this.aplicarPagosParciales();
+      }
+    },
+
     obtenerPedimentoLimpio(ref) {
       if (!ref) {
         return '';
@@ -900,106 +1451,7 @@ export default {
     limpiarDocumentos() {
       this.form.facturas_honorarios = [];
       this.form.notas_cargo = [];
-      this.form.conceptos_gpc_base = null;
     },
-
-    // Honorarios del ingreso (flete en Transportactics / Intshipperts) = suma de los abonos a las facturas
-    recalcularHonorariosDesdeFacturas(limitar = false) {
-      const lista = Array.isArray(this.form.facturas_honorarios) ? this.form.facturas_honorarios : [];
-      if (lista.length === 0) {
-        return;
-      }
-      if (limitar) {
-        this.limitarAbonos(lista);
-      }
-      this.$set(this.form, this.campoFactura, this.redondear2(lista.reduce((acc, f) => acc + (Number(f.abono) || 0), 0)));
-    },
-
-    // Guarda los conceptos de la nota de cargo tal como vienen de la búsqueda (montos completos)
-    capturarBaseGpc() {
-      if (!this.tieneNotasCargo) {
-        this.form.conceptos_gpc_base = null;
-        return;
-      }
-      const base = {};
-      this.conceptosNotaCargo.forEach(k => {
-        base[k] = Number(this.form[k]) || 0;
-      });
-      this.form.conceptos_gpc_base = base;
-    },
-
-    // Prorratea los conceptos de la nota de cargo según lo abonado (abono / total facturado)
-    recalcularGpcDesdeNotas(limitar = false) {
-      const notas = Array.isArray(this.form.notas_cargo) ? this.form.notas_cargo : [];
-      const base = this.form.conceptos_gpc_base;
-      if (notas.length === 0 || !base) {
-        return;
-      }
-      if (limitar) {
-        this.limitarAbonos(notas);
-      }
-
-      const totalFacturado = notas.reduce((acc, n) => acc + (Number(n.total_facturado) || 0), 0);
-      const totalAbono = notas.reduce((acc, n) => acc + (Number(n.abono) || 0), 0);
-      const factor = totalFacturado > 0 ? totalAbono / totalFacturado : 0;
-
-      const llaves = this.conceptosNotaCargo;
-      let sumaBase = 0;
-      let mayor = null;
-      llaves.forEach(k => {
-        const v = Number(base[k]) || 0;
-        sumaBase += v;
-        if (mayor === null || v > (Number(base[mayor]) || 0)) {
-          mayor = k;
-        }
-      });
-
-      let suma = 0;
-      llaves.forEach(k => {
-        const v = this.redondear2((Number(base[k]) || 0) * factor);
-        this.$set(this.form, k, v);
-        suma += v;
-      });
-
-      // El centavo que se pierda en el redondeo se ajusta en el concepto más grande
-      const diferencia = this.redondear2(this.redondear2(sumaBase * factor) - suma);
-      if (mayor && diferencia !== 0) {
-        this.$set(this.form, mayor, this.redondear2((Number(this.form[mayor]) || 0) + diferencia));
-      }
-    },
-
-    // Reparte el depósito: primero la nota de cargo, después los honorarios
-    repartirDepositoEnFacturas() {
-      let disponible = Math.max(0, this.redondear2(Number(this.form.monto_deposito) || 0));
-
-      if (this.tieneNotasCargo) {
-        this.form.notas_cargo.forEach(n => {
-          const abono = Math.min(disponible, Number(n.pendiente) || 0);
-          n.abono = this.redondear2(abono);
-          disponible = this.redondear2(disponible - abono);
-        });
-        this.recalcularGpcDesdeNotas();
-
-        // GPC que no forma parte de la nota (p. ej. ALMAN / Flete en Manzanillo)
-        const gpcNotas = this.conceptosNotaCargo.reduce((acc, k) => acc + (Number(this.form[k]) || 0), 0);
-        disponible = Math.max(0, this.redondear2(disponible - (this.totalGPC - gpcNotas)));
-      } else {
-        // Todo lo que no es la factura (GPC; en Intshipperts también el anticipo/ALMAN)
-        const otros = this.sumaTotal - (Number(this.form[this.campoFactura]) || 0);
-        disponible = Math.max(0, this.redondear2(disponible - otros));
-      }
-
-      if (this.tieneFacturasHonorarios) {
-        this.form.facturas_honorarios.forEach(f => {
-          const abono = Math.min(disponible, Number(f.pendiente) || 0);
-          f.abono = this.redondear2(abono);
-          disponible = this.redondear2(disponible - abono);
-        });
-        this.recalcularHonorariosDesdeFacturas();
-      }
-    },
-
-    
 
     claveFolio(folio) {
       return String(folio || '').replace(/\D/g, '').replace(/^0+/, '');
@@ -1040,15 +1492,6 @@ export default {
       return lineas;
     },
 
-    agregarReferencia(nuevaReferencia) {
-      const nuevaEtiqueta = {
-        label: nuevaReferencia,
-        id: nuevaReferencia
-      };
-      this.opcionesPedimentos.push(nuevaEtiqueta);
-      this.form.referenciasObj.push(nuevaEtiqueta);
-    },
-
     async cargarListaPedimentos() {
       this.cargandoSheet = true;
       try {
@@ -1072,13 +1515,12 @@ export default {
         return Swal.fire('Atención', 'Selecciona la sucursal y agrega al menos un dato de búsqueda.', 'warning');
       }
 
-      // Extraemos los pedimentos utilizando la función purgada anti-LLC y anti-Facturas
-      let pedimentosLimpios = this.form.referenciasObj
+      const pedimentosLimpios = this.form.referenciasObj
         .map(ref => this.obtenerPedimentoLimpio(ref))
         .filter(p => p !== '');
 
       Swal.fire({
-        title: 'Calculando...',
+        title: 'Desglosando...',
         text: 'Buscando información en el sistema...',
         allowOutsideClick: false,
         didOpen: () => { Swal.showLoading(); }
@@ -1089,65 +1531,31 @@ export default {
           pedimentos: pedimentosLimpios,
           sucursal: this.sucursalReal,
           tipo_comprobante: this.tiposComprobanteArray,
-          ingreso_id: this.form.id || null
+          ingreso_id: this.form.id || null,
+          cliente: this.form.cliente ? (this.form.cliente.nombre || null) : null
         });
 
         const datos = response.data;
         const metodoXml = String(datos.metodo_pago || '').toUpperCase().trim();
         this.$set(this.form, 'metodo_pago', ['PPD', 'PUE'].includes(metodoXml) ? metodoXml : null);
 
-        // 🎯 ASIGNACIÓN ESPECÍFICA SEGÚN EL TIPO DE OPERACIÓN
-        if (this.esTransportactics) {
-          const montoTransportactics = Number(datos.flete || datos.honorarios || 0);
-          this.form.flete = montoTransportactics;
-          this.form.honorarios = 0;
-        } else if (this.esIntshipperts) {
-          this.form.flete = Number(datos.flete) || 0;
-          this.form.anticipo = Number(datos.anticipo) || 0;
-          this.form.honorarios = 0;
-        } else {
-          this.form.honorarios = datos.honorarios !== undefined ? Number(datos.honorarios) : 0;
-          this.form.flete = datos.flete !== undefined ? Number(datos.flete) : 0;
-          this.form.anticipo = datos.anticipo !== undefined ? Number(datos.anticipo) : 0;
-        }
-
-        this.form.impuestos = datos.impuestos !== undefined ? Number(datos.impuestos) : 0;
-        this.form.eci = datos.eci !== undefined ? Number(datos.eci) : 0;
-        this.form.maniobras = datos.maniobras !== undefined ? Number(datos.maniobras) : 0;
-        this.form.muestras = datos.muestras !== undefined ? Number(datos.muestras) : 0;
-        this.form.llc = datos.llc !== undefined ? Number(datos.llc) : 0;
-        this.form.llc_usd = datos.llc_usd !== undefined ? Number(datos.llc_usd) : 0;
-        this.form.garantias = datos.garantias !== undefined ? Number(datos.garantias) : 0;
-        this.form.desglose_naviera = datos.desglose_naviera !== undefined ? Number(datos.desglose_naviera) : 0;
-
-        this.form.proveedor_maniobras = datos.proveedor_maniobras || null;
-        this.form.factura_maniobras = datos.factura_maniobras || null;
-        this.form.detalle_maniobras = datos.detalle_maniobras || [];
-        this.form.proveedor_flete = datos.proveedor_flete || null;
-        this.form.factura_flete = datos.factura_flete || null;
-        this.form.proveedor_muestras = datos.proveedor_muestras || null;
-        this.form.factura_muestras = datos.factura_muestras || null;
-        this.form.proveedor_llc = datos.proveedor_llc || null;
-        this.form.factura_llc = datos.factura_llc || null;
         this.form.folio_sc = datos.folio_sc || null;
         this.form.operacion_id = datos.operacion_id || null;
         this.form.operation_type = datos.operation_type || null;
         this.form.pedimento_detectado = datos.pedimento_detectado || null;
         this.form.operaciones = datos.operaciones || [];
-        this.$set(this.form, 'pago_proveedor', Number(datos.pago_proveedor) || 0);
 
-        // 🎯 PAGOS PARCIALES: notas de cargo (se prorratean los conceptos) y facturas de honorarios
+        // Pagos parciales: notas de cargo y facturas (honorarios; flete en Transportactics / Intshipperts)
         this.$set(this.form, 'facturas_honorarios', (datos.facturas_honorarios || []).map(f => ({ ...f })));
         this.$set(this.form, 'notas_cargo', (datos.notas_cargo || []).map(n => ({ ...n })));
-        this.capturarBaseGpc();
-        this.recalcularGpcDesdeNotas();
-        this.recalcularHonorariosDesdeFacturas();
 
-        // 🎯 CÁLCULO LIMPIO DEL MONTO DEPÓSITO
+        // Un renglón por operación, como en el desglose
+        this.anticipoDividido = false;
+        this.construirFilas(datos);
+
         this.$set(this.form, 'saldo_favor', 0);
-        this.$set(this.form, 'saldo_favor_nota', '');
         if (this.sumaTotal > 0) {
-          this.form.monto_deposito = Number(this.sumaTotal.toFixed(2));
+          this.form.monto_deposito = this.redondear2(this.sumaTotal);
         }
 
         if (datos.cliente_detectado) {
@@ -1158,7 +1566,6 @@ export default {
           }
         }
 
-        // Aviso si la factura o la nota ya tienen pagos en otros ingresos
         const lineasPagos = this.avisoPagosAnteriores(datos);
         if (lineasPagos.length > 0) {
           Swal.fire({
@@ -1167,15 +1574,15 @@ export default {
             icon: 'info'
           });
         } else {
-          Swal.fire({ title: '¡Datos listos!', text: 'Montos cargados en el formulario.', icon: 'success', timer: 2000, showConfirmButton: false });
+          Swal.fire({ title: '¡Desglose listo!', text: `Se desglosaron ${this.filas.length} operación(es).`, icon: 'success', timer: 2000, showConfirmButton: false });
         }
       } catch (error) {
-        console.error("🔍 ERROR CRUDO:", error);
+        console.error('🔍 ERROR CRUDO:', error);
         let mensajeReal = 'No se pudo conectar con el servidor.';
         if (error.response && error.response.data) {
           mensajeReal = error.response.data.message || error.response.data.error || mensajeReal;
         } else if (error.message) {
-          mensajeReal = "Error de Vue/JS: " + error.message;
+          mensajeReal = 'Error de Vue/JS: ' + error.message;
         }
         Swal.fire({ title: 'Atención', text: mensajeReal, icon: (error.response && error.response.status === 404) ? 'info' : 'warning' });
       }
@@ -1186,13 +1593,25 @@ export default {
         return Swal.fire('Atención', 'Completa la fecha, cliente y el monto de depósito.', 'warning');
       }
 
-      if (!this.form.referenciasObj || this.form.referenciasObj.length === 0) {
-        return Swal.fire('Atención', 'Selecciona o escribe al menos una referencia/pedimento.', 'warning');
+      if (this.filas.length === 0) {
+        return Swal.fire('Atención', 'Agrega al menos una referencia / pedimento al desglose.', 'warning');
+      }
+
+      if (this.filas.some(f => String(f.referencia || '').trim() === '')) {
+        return Swal.fire('Atención', 'Todas las operaciones del desglose necesitan una referencia.', 'warning');
+      }
+
+      const referencias = this.filas.map(f => String(f.referencia).trim().toUpperCase());
+      const repetida = referencias.find((r, i) => referencias.indexOf(r) !== i);
+      if (repetida) {
+        return Swal.fire('Atención', `La referencia "${repetida}" aparece más de una vez en el desglose.`, 'warning');
       }
 
       const confirmacion = await Swal.fire({
-        title: '¿Guardar cambios?',
-        text: "¿Estás seguro de que deseas actualizar este ingreso? Esta acción modificará los montos registrados.",
+        title: this.form.id ? '¿Guardar cambios?' : '¿Registrar ingreso?',
+        text: this.form.id
+          ? '¿Estás seguro de que deseas actualizar este ingreso? Esta acción modificará los montos registrados.'
+          : `Se registrará el depósito de ${this.formatearDinero(this.form.monto_deposito)} con ${this.filas.length} operación(es).`,
         icon: 'question',
         showCancelButton: true,
         confirmButtonColor: '#2563eb',
@@ -1207,37 +1626,53 @@ export default {
       }
 
       this.isSubmitting = true;
-      const payload = { ...this.form };
 
-      const tieneDesglose = Number(this.form.flete || 0) > 0 ||
-                            Number(this.form.honorarios || 0) > 0 ||
-                            Number(this.form.impuestos || 0) > 0 ||
-                            Number(this.form.maniobras || 0) > 0 ||
-                            Number(this.form.eci || 0) > 0 ||
-                            Number(this.form.llc || 0) > 0 ||
-                            Number(this.form.muestras || 0) > 0 ||
-                            Number(this.form.anticipo || 0) > 0;
+      // Copia de los renglones para armar lo que se manda
+      const filas = this.filas.map(f => ({ ...f }));
 
-      if (!tieneDesglose && Number(this.form.monto_deposito || 0) > 0) {
-        if (this.esTransportactics) {
-          payload.flete = Number(this.form.monto_deposito);
-          payload.honorarios = Number(this.form.monto_deposito);
-        } else {
-          payload.anticipo = Number(this.form.monto_deposito);
-        }
-      } else {
-        if (this.esTransportactics) {
-          const montoIngreso = Number(this.form.flete || 0);
-          payload.flete = montoIngreso;
-          payload.honorarios = montoIngreso;
-        } else if (this.esIntshipperts) {
-          payload.honorarios = 0;
-          payload.flete = Number(this.form.flete || 0);
-          payload.anticipo = Number(this.form.anticipo || 0);
-        }
+      // Depósito sin desglose (anticipo, garantías...): todo va al primer renglón
+      if (this.sumaTotal <= 0 && this.aNumero(this.form.monto_deposito) > 0) {
+        const campo = this.esTransportactics ? 'flete' : 'anticipo';
+        filas[0][campo] = this.redondear2(this.aNumero(this.form.monto_deposito));
       }
 
-      // 1. Manejo de Cliente
+      const sumar = (campo) => this.redondear2(filas.reduce((acc, f) => acc + this.aNumero(f[campo]), 0));
+      const gpcDe = (fila) => this.redondear2(this.conceptosGpc.reduce((acc, k) => acc + this.aNumero(fila[k]), 0));
+
+      const payload = { ...this.form };
+
+      // 1. Totales del ingreso = suma del desglose
+      payload.honorarios = sumar('monto_cfdi');
+      payload.anticipo = sumar('anticipo');
+      payload.impuestos = sumar('impuestos');
+      payload.eci = sumar('eci');
+      payload.maniobras = sumar('maniobras');
+      payload.flete = sumar('flete');
+      payload.muestras = sumar('muestras');
+      payload.llc = sumar('llc');
+      payload.llc_usd = sumar('llc_usd');
+      payload.garantias = sumar('garantias');
+      payload.desglose_naviera = sumar('desglose_naviera');
+      payload.pago_proveedor = sumar('pago_proveedor');
+      payload.ganancia = sumar('ganancia');
+
+      if (this.esTransportactics) {
+        payload.honorarios = payload.flete;
+      } else if (this.esIntshipperts) {
+        payload.honorarios = 0;
+      }
+
+      payload.total_gpc = this.redondear2(filas.reduce((acc, f) => acc + gpcDe(f), 0));
+
+      // Proveedores: con una sola operación se guardan también en el ingreso
+      if (filas.length === 1) {
+        CAMPOS_PROVEEDOR.forEach(campo => {
+          payload[campo] = filas[0][campo] || null;
+        });
+        payload.detalle_maniobras = filas[0].detalle_maniobras || [];
+      }
+
+      // 2. Cliente
       if (payload.cliente && String(payload.cliente.id).startsWith('nuevo_')) {
         payload.cliente_id = null;
         payload.nuevo_cliente_nombre = payload.cliente.nombre;
@@ -1247,211 +1682,76 @@ export default {
         payload.cliente_id = null;
       }
 
-      // Validamos GPC y variables default
       payload.sucursal_origen = this.sucursalReal;
-      payload.total_gpc = this.totalGPC;
-      payload.anticipo = Number(payload.anticipo || this.form.anticipo || 0);
 
-      delete payload.cliente;
-      delete payload._original;
-      delete payload.cp;
-
-      // 2. EXTRACCIÓN BLINDADA DE LA COLUMNA 'referencia'
-      payload.referencia = this.form.referenciasObj.map(r => {
-        if (typeof r === 'object' && r !== null) {
-          return r.folio || r.label || r.referencia || r.pedimento || '';
-        }
-        return String(r);
-      }).filter(Boolean).join(', ');
-
+      // 3. Columna 'referencia'
+      payload.referencia = filas.map(f => String(f.referencia).trim()).filter(Boolean).join(', ');
       if (payload.pedimento_detectado && !this.esManzanillo) {
         payload.referencia = payload.pedimento_detectado;
       }
 
-      // 3. CONSTRUCCIÓN DE 'OPERACIONES' PARA LA TABLA PIVOTE (ingreso_operacion)
-      if (this.form.referenciasObj && Array.isArray(this.form.referenciasObj) && this.form.referenciasObj.length > 0) {
-        const obtenerFolioLimpio = (val) => {
-          if (!val) {
-            return '';
-          }
-          let str = String(val).trim().toUpperCase();
-
-          const matchPedimento = str.match(/(?:\d{4}\s*-\s*)?(\d{7})/);
-          if (matchPedimento) {
-            return matchPedimento[1];
-          }
-
-          str = str.replace('F-', '');
-          let partes = str.split(' - ');
-          if (partes.length >= 3) {
-            str = partes[1].trim();
-          } else if (partes.length === 2) {
-            str = partes[0].trim();
-          }
-          if (str.includes('/')) {
-            str = str.split('/')[0].trim();
-          }
-
-          return str;
-        };
-
-        const opsBuscadas = Array.isArray(this.form.operaciones) ? this.form.operaciones : [];
-        const pedimentosSheet = Array.isArray(this.pedimentosSheet) ? this.pedimentosSheet : [];
-        const llavesGpc = this.conceptosNotaCargo;
-
-        // Cada factura de honorarios se abona una sola vez aunque cubra varias operaciones
-        const foliosConAbono = new Set();
-
-        payload.operaciones = this.form.referenciasObj.map(ref => {
-          const textoOriginal = typeof ref === 'object'
-            ? (ref.folio || ref.label || ref.referencia || ref.pedimento || '')
-            : String(ref);
-
-          const folioLimpio = obtenerFolioLimpio(textoOriginal);
-          const textoUpper = String(textoOriginal).toUpperCase().trim();
-
-          const esCoincidencia = (o) => {
-            if (!o) {
-              return false;
-            }
-            const oFolioLimpio = obtenerFolioLimpio(o.folio || o.referencia || o.pedimento || o.id);
-            const oFolioRaw = String(o.folio || o.referencia || o.label || '').toUpperCase().trim();
-
-            // Pedimento de la operación (7 dígitos), para cuando la referencia es el pedimento
-            const oPedimento = (String(o.pedimento || '').match(/\d{7}/) || [])[0] || '';
-
-            return (folioLimpio && oFolioLimpio && (folioLimpio === oFolioLimpio || oFolioLimpio.includes(folioLimpio) || folioLimpio.includes(oFolioLimpio))) ||
-              (oFolioRaw && (oFolioRaw === textoUpper || textoUpper.includes(oFolioRaw) || oFolioRaw.includes(textoUpper))) ||
-              (oPedimento !== '' && textoUpper.includes(oPedimento));
-          };
-
-          let op = opsBuscadas.find(esCoincidencia) || pedimentosSheet.find(esCoincidencia) || {};
-
-          const opId = op.operacion_id || op.id || op.pedimento_id || null;
-          const opType = op.operation_type || op.operacion_type || op.type || 'GENERICO';
-
-          let montoCfdi = Number(op.monto_cfdi ?? op.flete ?? op.monto_flete ?? 0);
-          let montoGpc = Number(op.monto_gpc ?? op.total_gpc ?? op.gpc ?? 0);
-
+      // 4. Operaciones (ingreso_operacion): cada renglón tal como se ve en el desglose
+      payload.operaciones = filas.map(f => {
+        let tipoPivote = f.operacion_type || 'GENERICO';
+        if (tipoPivote === 'GENERICO') {
           if (this.esTransportactics) {
-            montoCfdi = Number(payload.flete || 0);
-            montoGpc = 0;
+            tipoPivote = 'App\\Models\\OperacionTransportactics';
           } else if (this.esIntshipperts) {
-            montoCfdi = Number(payload.flete || 0) + Number(payload.anticipo || 0);
-            montoGpc = 0;
+            tipoPivote = 'App\\Models\\OperacionIntshipperts';
           }
+        }
 
-          const folioOperacion = op.folio_factura || op.folio;
-          const claveFolio = this.claveFolio(folioOperacion);
+        let montoCfdi = this.aNumero(f.monto_cfdi);
+        let montoGpc = gpcDe(f);
+        if (this.esTransportactics) {
+          montoCfdi = this.aNumero(f.flete);
+          montoGpc = 0;
+        } else if (this.esIntshipperts) {
+          montoCfdi = this.redondear2(this.aNumero(f.flete) + this.aNumero(f.anticipo));
+          montoGpc = 0;
+        }
 
-          // Factura (honorarios; flete en Transportactics / Intshipperts): su CFDI es lo abonado (una sola vez por folio)
-          let facturaOp = this.documentoDeFolio(this.form.facturas_honorarios, folioOperacion);
-          let abonoFactura = null;
-
-          if (facturaOp) {
-            abonoFactura = foliosConAbono.has(claveFolio) ? 0 : (Number(facturaOp.abono) || 0);
-            foliosConAbono.add(claveFolio);
-            montoCfdi = abonoFactura;
-          }
-
-          // En Transportactics / Intshipperts el flete de la operación es lo que se abona a su factura
-          const esFacturaFlete = facturaOp && (this.esTransportactics || this.esIntshipperts);
-
-          // Nota de cargo: los conceptos y el GPC de la operación se prorratean según lo abonado
-          let notaOp = this.documentoDeFolio(this.form.notas_cargo, folioOperacion);
-          let multiplicadorGpc = null;
-
-          if (notaOp && !this.esTransportactics && !this.esIntshipperts) {
-            multiplicadorGpc = this.multiplicadorNota(notaOp);
-            montoGpc = this.redondear2(montoGpc * multiplicadorGpc);
-          } else {
-            notaOp = null;
-          }
-
-          const conceptoOp = (llave) => {
-            const valor = op[llave];
-            if (multiplicadorGpc === null || !llavesGpc.includes(llave) || valor === undefined || valor === null || valor === '') {
-              return valor;
-            }
-            return this.redondear2(Number(valor) * multiplicadorGpc);
-          };
-
-          let pivoteType = opType;
-          if (pivoteType === 'GENERICO') {
-            if (this.esTransportactics) {
-              pivoteType = 'App\\Models\\OperacionTransportactics';
-            } else if (this.esIntshipperts) {
-              pivoteType = 'App\\Models\\OperacionIntshipperts';
-            }
-          }
-
-          return {
-            id: (opId && !isNaN(opId)) ? Number(opId) : null,
-            type: pivoteType,
-            folio: textoOriginal,
-            referencia: textoOriginal,
-            monto_cfdi: montoCfdi,
-            monto_gpc: montoGpc,
-
-            // Pagos parciales (factura de honorarios y nota de cargo)
-            folio_factura: (facturaOp || notaOp) ? claveFolio : (op.folio_factura || null),
-            honorarios_facturado: facturaOp ? (Number(facturaOp.total_facturado) || 0) : (Number(op.honorarios_facturado) || 0),
-            gpc_facturado: notaOp ? (Number(notaOp.total_facturado) || 0) : (Number(op.gpc_facturado) || 0),
-            
-            // Conceptos Desglosados
-            honorarios: abonoFactura !== null ? abonoFactura : op.honorarios,
-            impuestos: conceptoOp('impuestos'),
-            eci: conceptoOp('eci'),
-            maniobras: conceptoOp('maniobras'),
-            flete: esFacturaFlete ? abonoFactura : conceptoOp('flete'),
-            muestras: conceptoOp('muestras'),
-            llc: conceptoOp('llc'),
-            llc_usd: op.llc_usd,
-            anticipo: conceptoOp('anticipo'),
-            garantias: conceptoOp('garantias'),
-            desglose_naviera: conceptoOp('desglose_naviera'),
-            pago_proveedor: op.pago_proveedor,
-            ganancia: op.ganancia,
-
-            // Proveedores y Facturas
-            proveedor_maniobras: op.proveedor_maniobras,
-            factura_maniobras: op.factura_maniobras,
-            detalle_maniobras: op.detalle_maniobras || null,
-            proveedor_flete: op.proveedor_flete,
-            factura_flete: op.factura_flete,
-            proveedor_muestras: op.proveedor_muestras,
-            factura_muestras: op.factura_muestras,
-            proveedor_llc: op.proveedor_llc,
-            factura_llc: op.factura_llc
-          };
+        const operacion = {
+          id: f.operacion_id || null,
+          type: tipoPivote,
+          folio: f.referencia,
+          referencia: String(f.referencia).trim(),
+          monto_cfdi: this.redondear2(montoCfdi),
+          monto_gpc: this.redondear2(montoGpc),
+          folio_factura: f.folio_factura || null,
+          honorarios_facturado: this.aNumero(f.honorarios_facturado),
+          gpc_facturado: this.aNumero(f.gpc_facturado),
+          honorarios: this.redondear2(montoCfdi),
+          detalle_maniobras: f.detalle_maniobras && f.detalle_maniobras.length ? f.detalle_maniobras : null
+        };
+        CAMPOS_NUMERICOS.filter(c => c !== 'monto_cfdi').forEach(campo => {
+          operacion[campo] = this.redondear2(this.aNumero(f[campo]));
         });
-      } else {
-        payload.operaciones = [];
-      }
+        CAMPOS_PROVEEDOR.forEach(campo => {
+          operacion[campo] = f[campo] || null;
+        });
+        return operacion;
+      });
 
+      delete payload.cliente;
+      delete payload._original;
+      delete payload.cp;
       delete payload.pedimento_detectado;
       delete payload.referenciasObj;
       delete payload.facturas_honorarios;
       delete payload.notas_cargo;
-      delete payload.conceptos_gpc_base;
 
-      // 4. Tipo de comprobante
+      // 5. Tipo de comprobante
       if (this.tiposComprobanteArray.includes('CFDI') && this.tiposComprobanteArray.includes('Nota Cargo')) {
         payload.tipo_comprobante = 'Ambos';
       } else {
         payload.tipo_comprobante = this.tiposComprobanteArray[0] || 'N/A';
       }
 
-      // 5. Detectar si estamos creando o actualizando
       try {
-        let response;
-        if (this.form.id) {
-          // MODO EDITAR
-          response = await axios.put(`/ingresos-conciliados/${this.form.id}`, payload);
-        } else {
-          // MODO NUEVO
-          response = await axios.post(`/ingresos-conciliados`, payload);
-        }
+        const response = this.form.id
+          ? await axios.put(`/ingresos-conciliados/${this.form.id}`, payload)
+          : await axios.post('/ingresos-conciliados', payload);
 
         if (response.status === 200 || response.status === 201 || response.data) {
           Swal.fire({
@@ -1466,15 +1766,13 @@ export default {
           this.$emit(this.form.id ? 'ingreso-actualizado' : 'ingreso-guardado');
         }
       } catch (error) {
-        console.error("🔍 ERROR CRUDO:", error);
+        console.error('🔍 ERROR CRUDO:', error);
         let mensajeReal = 'Problema al guardar los cambios';
-
         if (error.response && error.response.data && error.response.data.error) {
           mensajeReal = error.response.data.error;
         } else if (error.response && error.response.data && error.response.data.message) {
           mensajeReal = error.response.data.message;
         }
-
         Swal.fire('Error', mensajeReal, 'error');
       } finally {
         this.isSubmitting = false;

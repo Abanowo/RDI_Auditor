@@ -8,23 +8,23 @@
       <!-- ============================================== -->
       <!-- ENCABEZADO                                     -->
       <!-- ============================================== -->
-      <div class="px-8 py-5 flex items-start justify-between gap-6 shrink-0" style="background-color: #2A3A4D;">
-        <div class="min-w-0">
-          <h2 id="titulo-desglose" class="text-2xl font-black text-white">Desglose por operación</h2>
-          <template v-if="ingreso">
-            <p class="text-xl font-bold text-gray-200 mt-1 truncate">{{ ingreso.cliente_nombre || 'Cliente sin nombre' }}</p>
-            <div class="flex flex-wrap items-center gap-3 mt-3 text-base">
-              <span class="px-3 py-1 rounded font-black text-gray-900" style="background-color: #D69E2E;">
-                {{ ingreso.sucursal_origen || 'N/A' }}
-              </span>
-              <span class="text-gray-300 font-semibold">{{ ingreso.fecha }}</span>
-              <span class="text-gray-300 font-semibold">Banco: <span class="text-white">{{ ingreso.banco_receptor || 'N/E' }}</span></span>
-              <span class="text-gray-300 font-semibold">Ref: <span class="text-white">{{ ingreso.folio_sc || ingreso.referencia || 'N/A' }}</span></span>
-            </div>
-          </template>
+      <div class="px-6 py-3 flex items-center justify-between gap-4 shrink-0" style="background-color: #2A3A4D;">
+        <div class="min-w-0 flex-1">
+          <h2 id="titulo-desglose" class="text-xl font-black text-white leading-tight">Desglose por operación</h2>
+          <div v-if="ingreso" class="flex items-center gap-4 mt-1 text-base min-w-0">
+            <span class="font-bold text-gray-100 truncate max-w-[360px]" :title="nombreClienteEncabezado">
+              {{ nombreClienteEncabezado || 'Cliente sin nombre' }}
+            </span>
+            <span class="px-2.5 py-0.5 rounded font-black text-gray-900 text-sm shrink-0" style="background-color: #D69E2E;">
+              {{ ingreso.sucursal_origen || 'N/A' }}
+            </span>
+            <span class="text-gray-300 font-semibold shrink-0">{{ encabezado.fecha || ingreso.fecha }}</span>
+            <span class="text-gray-300 font-semibold truncate">Banco: <span class="text-white">{{ encabezado.banco_receptor || 'N/E' }}</span></span>
+            <span class="text-gray-300 font-semibold truncate">Ref: <span class="text-white">{{ ingreso.folio_sc || ingreso.referencia || 'N/A' }}</span></span>
+          </div>
         </div>
         <button type="button" @click="intentarCerrar"
-          class="text-gray-300 hover:text-white hover:bg-white/10 p-2 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-white"
+          class="text-gray-300 hover:text-white hover:bg-white/10 p-1.5 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-white shrink-0"
           title="Cerrar">
           <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
@@ -63,7 +63,94 @@
             Este ingreso ya fue enviado o timbrado. Puedes consultar el desglose, pero no modificarlo.
           </div>
 
-          <div v-if="!bloqueado" class="mb-4 flex flex-wrap items-center gap-4 text-base">
+          <!-- DATOS DEL INGRESO (antes en ModalEditarIngreso) -->
+          <div class="mb-5 p-4 border border-gray-200 rounded-xl bg-gray-50">
+            <div class="grid grid-cols-2 xl:grid-cols-12 gap-4 items-start">
+              <div class="xl:col-span-2">
+                <label class="campo-etiqueta">Fecha de depósito</label>
+                <input type="date" v-model="encabezado.fecha" :disabled="bloqueado" class="campo-control">
+              </div>
+              <div class="xl:col-span-2">
+                <label class="campo-etiqueta">Banco receptor</label>
+                <select v-model="encabezado.banco_receptor" :disabled="bloqueado" class="campo-control">
+                  <option :value="null">Seleccione...</option>
+                  <option v-for="banco in opcionesBancoFiltradas" :key="'banco-' + banco" :value="banco">{{ banco }}</option>
+                </select>
+              </div>
+              <div class="col-span-2 xl:col-span-3">
+                <label class="campo-etiqueta">Razón social cliente</label>
+                <multiselect v-model="encabezado.cliente" :options="clientesLocales" track-by="id" label="nombre"
+                  :taggable="true" :show-labels="false" :disabled="bloqueado" :allow-empty="false"
+                  placeholder="Seleccione o escriba un cliente..."
+                  tag-placeholder="Enter para agregarlo como nuevo cliente"
+                  class="multiselect-compacto" @tag="agregarClienteManual">
+                  <template slot="noResult">Presione Enter para agregar como nuevo cliente</template>
+                </multiselect>
+              </div>
+
+              <!-- AGREGAR VARIAS REFERENCIAS A LA VEZ (cada una se vuelve un renglón) -->
+              <div class="col-span-2 xl:col-span-5">
+                <label class="campo-etiqueta">Agregar referencias al desglose</label>
+                <div class="fila-referencias">
+                  <multiselect v-model="referenciasNuevas" :options="opcionesReferencia" :multiple="true"
+                    track-by="label" label="label" :taggable="true" :show-labels="false" :close-on-select="false"
+                    :options-limit="200" :loading="cargandoSheet" :disabled="bloqueado"
+                    placeholder="Busca o pega varias referencias (separadas por coma)..."
+                    tag-placeholder="Enter para agregar como texto libre"
+                    class="multiselect-compacto fila-referencias__select" @tag="agregarReferenciaLibre">
+                    <template slot="option" slot-scope="props">
+                      <div class="leading-tight">
+                        <div class="font-bold">{{ props.option.label }}</div>
+                        <div v-if="props.option.cliente && !props.option.isTag" class="text-xs opacity-70">{{ props.option.cliente }}</div>
+                      </div>
+                    </template>
+                    <template slot="noResult">No está en el Sheet. Enter para usarlo como texto libre.</template>
+                  </multiselect>
+                  <button type="button" @click="agregarReferenciasSeleccionadas"
+                    :disabled="bloqueado || referenciasNuevas.length === 0 || agregandoReferencias"
+                    class="boton-agregar" :title="'Agregar las referencias elegidas como renglones del desglose'">
+                    <svg v-if="agregandoReferencias" class="animate-spin w-5 h-5" fill="none" viewBox="0 0 24 24">
+                      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                    <svg v-else class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"></path>
+                    </svg>
+                    <span>{{ agregandoReferencias ? 'Agregando…' : 'Agregar' }}</span>
+                    <span v-if="referenciasNuevas.length && !agregandoReferencias" class="boton-agregar__contador">{{ referenciasNuevas.length }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-6 mt-3">
+              <span class="campo-etiqueta mb-0">Tipo de comprobante:</span>
+              <label class="inline-flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" value="CFDI" v-model="encabezado.tipos_comprobante" :disabled="bloqueado"
+                  class="w-5 h-5 rounded border-gray-300 cursor-pointer" style="color: #00C09F;">
+                <span class="text-base font-bold text-gray-700">CFDI (Factura)</span>
+              </label>
+              <label class="inline-flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" value="Nota Cargo" v-model="encabezado.tipos_comprobante" :disabled="bloqueado"
+                  class="w-5 h-5 rounded border-gray-300 cursor-pointer" style="color: #00C09F;">
+                <span class="text-base font-bold text-gray-700">Nota Cargo</span>
+              </label>
+            </div>
+          </div>
+
+          <div v-if="honorariosBloqueados"
+            class="mb-5 px-5 py-3 rounded-lg border border-orange-200 bg-orange-50 text-orange-800 font-semibold text-base flex items-center gap-3">
+            <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
+            </svg>
+            El complemento de este ingreso ya está timbrado: los {{ etiquetaFactura.toLowerCase() }} no se pueden modificar
+            ni quitar sus operaciones. El resto del ingreso sí se puede editar.
+          </div>
+
+          <div class="mb-4 flex flex-wrap items-end justify-between gap-4">
+          <div class="flex flex-col items-start gap-3">
+          <div v-if="!bloqueado" class="flex flex-wrap items-center gap-4 text-base">
             <label class="inline-flex items-center gap-2 cursor-pointer select-none font-semibold text-gray-600">
               <input type="checkbox" v-model="soloReferenciasCliente" class="w-5 h-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
               Solo referencias de {{ ingreso.cliente_nombre || 'este cliente' }}
@@ -78,13 +165,22 @@
           </div>
 
           <!-- Solo Manzanillo: el anticipo grande se va restando con cada operación -->
-          <label v-if="esManzanillo" class="mb-4 inline-flex items-center gap-3 px-4 py-2.5 rounded-lg border cursor-pointer select-none"
+          <label v-if="esManzanillo" class="inline-flex items-center gap-3 px-4 py-2.5 rounded-lg border cursor-pointer select-none"
             :class="desgloseAnticipo ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-white'">
             <input type="checkbox" v-model="desgloseAnticipo" :disabled="bloqueado"
               class="w-5 h-5 rounded border-gray-300 text-amber-600 focus:ring-amber-500">
             <span class="text-base font-black text-gray-800">Desglose de anticipo</span>
             <span class="text-sm font-semibold text-gray-500">Resta del anticipo grande lo que se agregue en cada operación</span>
           </label>
+          </div>
+
+          <!-- MONTO DEPÓSITO -->
+          <div class="w-full sm:w-80">
+            <label class="campo-etiqueta">Monto depósito ($)</label>
+            <input type="number" step="0.01" v-model.number="encabezado.monto_deposito" :disabled="bloqueado"
+              class="campo-control campo-monto">
+          </div>
+          </div>
 
           <div v-if="filaBolsa" class="mb-5 px-5 py-3 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-base">
             <b>Anticipo por desglosar:</b> {{ formatearDinero(restanteBolsa) }}.
@@ -169,7 +265,8 @@
                     </td>
                     <td class="px-4 py-3">
                       <!-- Renglón bloqueado / anticipo grande: solo lectura -->
-                      <input v-if="bloqueado || filaBloqueada(fila) || esFilaBolsa(fila)" type="text" :value="fila.referencia" disabled
+                      <input v-if="bloqueado || filaBloqueada(fila) || esFilaBolsa(fila) || filaConFacturaTimbrada(fila)" type="text" :value="fila.referencia" disabled
+                        :title="filaConFacturaTimbrada(fila) ? 'Operación incluida en el complemento timbrado' : ''"
                         class="w-full px-3 py-2 border border-gray-300 rounded-md font-bold bg-gray-100 text-gray-600">
 
                       <!-- Referencias del Google Sheet (o texto libre con Enter) -->
@@ -212,8 +309,8 @@
 
                     <td v-for="concepto in conceptos" :key="'td-' + fila._uid + '-' + concepto.key" class="px-3 py-3">
                         <input type="number" step="0.01" v-model.number="fila[concepto.key]"
-                          :disabled="bloqueado || filaBloqueada(fila) || (concepto.key === 'maniobras' && tieneDetalle(fila)) || (esFilaBolsa(fila) && concepto.key === 'anticipo')"
-                          :title="esFilaBolsa(fila) && concepto.key === 'anticipo' ? 'Se calcula: depósito menos lo desglosado en las demás operaciones' : (concepto.key === 'maniobras' && tieneDetalle(fila) ? 'Suma de sus conceptos. Edítalos en Pagos a proveedores.' : '')"
+                          :disabled="bloqueado || filaBloqueada(fila) || esFacturaBloqueada(concepto.key) || (concepto.key === 'maniobras' && tieneDetalle(fila)) || (esFilaBolsa(fila) && concepto.key === 'anticipo')"
+                          :title="esFacturaBloqueada(concepto.key) ? 'Complemento timbrado: no se puede modificar' : (esFilaBolsa(fila) && concepto.key === 'anticipo' ? 'Se calcula: depósito menos lo desglosado en las demás operaciones' : (concepto.key === 'maniobras' && tieneDetalle(fila) ? 'Suma de sus conceptos. Edítalos en Pagos a proveedores.' : ''))"
                           class="w-full px-3 py-2 border rounded-md text-right font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-600"
                           :class="aNumero(fila[concepto.key]) !== 0 ? 'border-green-300 bg-green-50 text-green-800' : 'border-gray-300'">
                         <p v-if="concepto.key === 'maniobras' && tieneDetalle(fila)"
@@ -256,7 +353,7 @@
                             d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path>
                         </svg>
                       </button>
-                      <button v-if="!bloqueado && !filaBloqueada(fila) && !esFilaBolsa(fila)" type="button" @click="eliminarFila(index)"
+                      <button v-if="!bloqueado && !filaBloqueada(fila) && !esFilaBolsa(fila) && !filaConFacturaTimbrada(fila)" type="button" @click="eliminarFila(index)"
                         class="p-2 rounded-lg text-red-500 bg-red-100 hover:bg-red-500 hover:text-white transition-colors ml-1 focus:outline-none focus:ring-2 focus:ring-red-400"
                         title="Quitar operación">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -555,6 +652,7 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import Multiselect from 'vue-multiselect';
 import 'vue-multiselect/dist/vue-multiselect.min.css';
+import { filtrarBancos } from '../../utils/bancosPorSucursal';
 
 // Columnas visibles por tipo de ingreso. "campoIngreso" indica la columna equivalente en ingresos_conciliados.
 const CONCEPTOS_POR_TIPO = {
@@ -628,6 +726,15 @@ export default {
     ingresoId: {
       type: [Number, String],
       required: true
+    },
+    // Catálogos para editar los datos del ingreso (los mismos que recibía ModalEditarIngreso)
+    opcionesBanco: {
+      type: Array,
+      default: () => []
+    },
+    opcionesCliente: {
+      type: Array,
+      default: () => []
     }
   },
   data() {
@@ -655,7 +762,21 @@ export default {
       errorSheet: '',
       soloReferenciasCliente: true,
       desgloseAnticipo: false,
-      selectReferenciaAbierto: false
+      selectReferenciaAbierto: false,
+      // Complemento timbrado: honorarios (o factura de flete) sin cambios
+      honorariosBloqueados: false,
+      // Datos del ingreso editables
+      encabezado: {
+        fecha: null,
+        banco_receptor: null,
+        monto_deposito: 0,
+        tipos_comprobante: [],
+        cliente: null
+      },
+      clientesLocales: [],
+      // Varias referencias a la vez
+      referenciasNuevas: [],
+      agregandoReferencias: false
     };
   },
   computed: {
@@ -795,7 +916,33 @@ export default {
       return this.redondear(this.conceptosGpc.reduce((acc, campo) => acc + this.sumas[campo], 0));
     },
     deposito() {
-      return this.ingreso ? this.aNumero(this.ingreso.monto_deposito) : 0;
+      return this.aNumero(this.encabezado.monto_deposito);
+    },
+    nombreClienteEncabezado() {
+      if (this.encabezado.cliente && this.encabezado.cliente.nombre) {
+        return this.encabezado.cliente.nombre;
+      }
+      return this.ingreso ? this.ingreso.cliente_nombre : '';
+    },
+    opcionesBancoFiltradas() {
+      const sucursal = this.ingreso ? this.ingreso.sucursal_origen : '';
+      const lista = filtrarBancos(this.opcionesBanco || [], sucursal, this.tipo === 'transportactics', this.tipo === 'intshipperts');
+      // El banco guardado siempre aparece aunque el filtro no lo incluya
+      const actual = this.ingreso ? this.ingreso.banco_receptor : null;
+      return actual && !lista.includes(actual) ? [actual].concat(lista) : lista;
+    },
+    // Columna de la factura que salda el REP
+    campoFactura() {
+      return (this.tipo === 'transportactics' || this.tipo === 'intshipperts') ? 'flete' : 'monto_cfdi';
+    },
+    etiquetaFactura() {
+      if (this.tipo === 'transportactics') {
+        return 'Flete';
+      }
+      if (this.tipo === 'intshipperts') {
+        return 'Factura Intshipperts';
+      }
+      return 'Honorarios';
     },
     totalDesglose() {
       if (this.tipo === 'transportactics') {
@@ -823,6 +970,12 @@ export default {
     }
   },
   watch: {
+    opcionesCliente: {
+      immediate: true,
+      handler(lista) {
+        this.clientesLocales = Array.isArray(lista) ? [...lista] : [];
+      }
+    },
     // Al activar "Desglose de anticipo" sin renglón de anticipo, se crea uno
     desgloseAnticipo(activo) {
       if (this.cargando || !this.esManzanillo) {
@@ -870,6 +1023,8 @@ export default {
         this.moneda = response.data.moneda || 'MXN';
         this.filas = (response.data.filas || []).map(raw => this.normalizarFila(raw));
         this.desgloseAnticipo = this.tipo === 'manzanillo' && !!Number(this.ingreso.desglose_anticipo || 0);
+        this.honorariosBloqueados = !!response.data.honorarios_bloqueados;
+        this.cargarEncabezado();
         this.detallesAbiertos = [];
         this.snapshot = this.estadoComparable();
         if (!this.bloqueado) {
@@ -1204,7 +1359,7 @@ export default {
 
       fila.referencia = etiqueta;
       fila._buscando = true;
-      fila._infoSheet = this.esManzanillo ? 'Buscando operación y folio…' : 'Buscando montos y folio…';
+      fila._infoSheet = this.soloVincularReferencia() ? 'Buscando operación y folio…' : 'Buscando montos y folio…';
       fila._infoSheetError = false;
 
       try {
@@ -1220,8 +1375,8 @@ export default {
         console.error('Error buscando la referencia en el Sheet', error);
         fila._infoSheetError = true;
         fila._infoSheet = (error.response && error.response.data && error.response.data.error)
-          ? error.response.data.error + (this.esManzanillo ? '' : ' Captura los montos a mano.')
-          : (this.esManzanillo ? 'No se pudo vincular la operación.' : 'No se pudieron obtener los montos. Captura los montos a mano.');
+          ? error.response.data.error + (this.soloVincularReferencia() ? '' : ' Captura los montos a mano.')
+          : (this.soloVincularReferencia() ? 'No se pudo vincular la operación.' : 'No se pudieron obtener los montos. Captura los montos a mano.');
       } finally {
         fila._buscando = false;
       }
@@ -1276,8 +1431,12 @@ export default {
       }
     },
 
-    // Manzanillo: solo vincula operación y folio (los montos se desglosan a mano del anticipo grande).
-    // Demás sucursales: además llena los montos de la operación.
+    // Con "Desglose de anticipo" (Manzanillo) solo se vincula operación y folio: los montos se desglosan
+    // a mano del anticipo grande. En cualquier otro caso además se llenan los montos de la operación.
+    soloVincularReferencia() {
+      return this.esManzanillo && this.desgloseAnticipo;
+    },
+
     aplicarResultadoSheet(fila, datos, opcion) {
       const operaciones = Array.isArray(datos.operaciones) ? datos.operaciones : [];
       const pedimentoBuscado = String(this.terminoBusqueda(opcion) || '').replace(/\D/g, '');
@@ -1291,7 +1450,7 @@ export default {
 
       const partes = [];
 
-      if (this.esManzanillo) {
+      if (this.soloVincularReferencia()) {
         // La operación que corresponde al pedimento de la referencia
         const op = operaciones.find(o => pedimentoBuscado && String(o.pedimento || '').replace(/\D/g, '').endsWith(pedimentoBuscado))
           || operaciones[0]
@@ -1335,11 +1494,177 @@ export default {
       }
       fila._infoSheetError = !fila.operacion_id || !fila.folio_factura;
       fila._infoSheet = partes.join(' · ') + '.';
+
+      // Con montos cargados, el depósito se mueve a la suma del desglose (como en el registro de ingresos)
+      if (!this.soloVincularReferencia()) {
+        this.sincronizarDepositoConDesglose();
+      }
     },
 
-    // Estado para saber si hay cambios sin guardar (renglones + check de desglose de anticipo)
+    sincronizarDepositoConDesglose() {
+      const total = this.redondear(this.totalDesglose);
+      if (this.aNumero(this.encabezado.monto_deposito) !== total) {
+        this.encabezado.monto_deposito = total;
+      }
+    },
+
+    // Estado para saber si hay cambios sin guardar (renglones, datos del ingreso y check de desglose de anticipo)
     estadoComparable() {
-      return JSON.stringify({ filas: this.serializar(), desglose_anticipo: this.desgloseAnticipo });
+      return JSON.stringify({
+        filas: this.serializar(),
+        desglose_anticipo: this.desgloseAnticipo,
+        encabezado: this.serializarEncabezado()
+      });
+    },
+
+    // =====================================================================
+    // DATOS DEL INGRESO
+    // =====================================================================
+    cargarEncabezado() {
+      const i = this.ingreso || {};
+      const tipo = String(i.tipo_comprobante || '');
+      let tipos = [];
+      if (tipo === 'Ambos') {
+        tipos = ['CFDI', 'Nota Cargo'];
+      } else if (tipo === 'CFDI' || tipo === 'Nota Cargo') {
+        tipos = [tipo];
+      }
+
+      let cliente = null;
+      if (i.cliente_id) {
+        cliente = this.clientesLocales.find(c => String(c.id) === String(i.cliente_id))
+          || { id: i.cliente_id, nombre: i.cliente_nombre || '' };
+      } else if (i.cliente_nombre) {
+        cliente = { id: 'nuevo_actual', nombre: i.cliente_nombre };
+      }
+      if (cliente && !this.clientesLocales.some(c => String(c.id) === String(cliente.id))) {
+        this.clientesLocales.push(cliente);
+      }
+
+      this.encabezado = {
+        fecha: i.fecha ? String(i.fecha).substring(0, 10) : null,
+        banco_receptor: i.banco_receptor || null,
+        monto_deposito: this.aNumero(i.monto_deposito),
+        tipos_comprobante: tipos,
+        cliente
+      };
+      this._tipoComprobanteOriginal = tipo;
+    },
+
+    serializarEncabezado() {
+      const e = this.encabezado;
+      const tipos = e.tipos_comprobante || [];
+      let tipoComprobante = this._tipoComprobanteOriginal || null;
+      if (tipos.includes('CFDI') && tipos.includes('Nota Cargo')) {
+        tipoComprobante = 'Ambos';
+      } else if (tipos.length === 1) {
+        tipoComprobante = tipos[0];
+      }
+
+      const salida = {
+        fecha: e.fecha || null,
+        banco_receptor: e.banco_receptor || null,
+        monto_deposito: this.redondear(this.aNumero(e.monto_deposito)),
+        tipo_comprobante: tipoComprobante,
+        cliente_id: null,
+        nuevo_cliente_nombre: null
+      };
+      if (e.cliente) {
+        if (String(e.cliente.id).startsWith('nuevo_')) {
+          salida.nuevo_cliente_nombre = e.cliente.nombre;
+        } else {
+          salida.cliente_id = e.cliente.id;
+        }
+      }
+      return salida;
+    },
+
+    agregarClienteManual(nombre) {
+      const nuevo = { id: 'nuevo_' + Date.now(), nombre: String(nombre || '').toUpperCase().trim() };
+      if (!nuevo.nombre) {
+        return;
+      }
+      this.clientesLocales.push(nuevo);
+      this.encabezado.cliente = nuevo;
+    },
+
+    // Texto libre en "Agregar referencias": acepta varias separadas por coma, punto y coma o salto de línea
+    agregarReferenciaLibre(texto) {
+      const fragmentos = String(texto || '').split(/[,;\n\r\t]+/).map(t => t.trim()).filter(Boolean);
+      const elegidas = new Set(this.referenciasNuevas.map(r => String(r.label).toUpperCase()));
+      fragmentos.forEach(fragmento => {
+        const clave = fragmento.toUpperCase();
+        if (elegidas.has(clave)) {
+          return;
+        }
+        // Si existe en el Sheet se usa esa opción (así se busca su operación y folio)
+        const delSheet = this.referenciasSheet.find(o => String(o.label).trim().toUpperCase() === clave);
+        this.referenciasNuevas.push(delSheet || { label: fragmento, _libre: true });
+        elegidas.add(clave);
+      });
+    },
+
+    // Un renglón por cada referencia elegida; las del Sheet se vinculan (y en otras sucursales llenan montos)
+    async agregarReferenciasSeleccionadas() {
+      if (this.referenciasNuevas.length === 0) {
+        return;
+      }
+      const existentes = new Set(this.filas.map(f => String(f.referencia || '').trim().toUpperCase()));
+      const repetidas = [];
+      const pendientes = [];
+
+      this.referenciasNuevas.forEach(opcion => {
+        const etiqueta = String(opcion.label || '').trim();
+        if (!etiqueta) {
+          return;
+        }
+        if (existentes.has(etiqueta.toUpperCase())) {
+          repetidas.push(etiqueta);
+          return;
+        }
+        existentes.add(etiqueta.toUpperCase());
+
+        // Se reutiliza un renglón vacío (sin referencia ni montos) si lo hay
+        let fila = this.filas.find(f => !String(f.referencia || '').trim()
+          && !this.filaBloqueada(f) && !this.esFilaBolsa(f)
+          && CAMPOS_NUMERICOS.every(c => this.aNumero(f[c]) === 0));
+        if (!fila) {
+          fila = this.normalizarFila(null);
+          this.filas.push(fila);
+        }
+        fila.referencia = etiqueta;
+        if (!opcion._libre) {
+          pendientes.push({ fila, opcion });
+        }
+      });
+
+      this.referenciasNuevas = [];
+
+      if (pendientes.length) {
+        this.agregandoReferencias = true;
+        try {
+          // Una búsqueda a la vez para no saturar buscar-sheet
+          for (const { fila, opcion } of pendientes) {
+            await this.seleccionarReferencia(fila, opcion);
+          }
+        } finally {
+          this.agregandoReferencias = false;
+        }
+      }
+
+      if (repetidas.length) {
+        Swal.fire('Referencias repetidas', `Ya estaban en el desglose: ${repetidas.join(', ')}`, 'info');
+      }
+    },
+
+    // Columna de factura bloqueada por complemento timbrado
+    esFacturaBloqueada(campo) {
+      return this.honorariosBloqueados && campo === this.campoFactura;
+    },
+
+    // Operación guardada que lleva factura en el complemento timbrado: no se quita ni se cambia su referencia
+    filaConFacturaTimbrada(fila) {
+      return this.honorariosBloqueados && !!fila.referencia_original && this.aNumero(fila[this.campoFactura]) > 0;
     },
 
     hoy() {
@@ -1493,6 +1818,7 @@ export default {
       try {
         const response = await axios.put(`/ingresos-conciliados/${this.ingresoId}/desglose`, {
           filas: datos,
+          encabezado: this.serializarEncabezado(),
           recalcular_totales: this.recalcularTotales,
           desglose_anticipo: this.esManzanillo ? this.desgloseAnticipo : false
         });
@@ -1581,6 +1907,124 @@ export default {
 </script>
 
 <style scoped>
+/* Datos del ingreso: todos los controles a la misma altura */
+.campo-etiqueta {
+  display: block;
+  margin-bottom: 0.375rem;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #6b7280;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.campo-control {
+  width: 100%;
+  height: 42px;
+  padding: 0 0.75rem;
+  border: 1px solid #d1d5db;
+  border-radius: 0.375rem;
+  background-color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2937;
+}
+.campo-monto {
+  text-align: right;
+  font-size: 17px;
+  font-weight: 900;
+  color: #6d28d9;
+}
+.campo-control:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px #3b82f6;
+}
+.campo-control:disabled {
+  background-color: #f3f4f6;
+}
+.multiselect-compacto {
+  min-height: 42px;
+}
+.multiselect-compacto ::v-deep .multiselect__tags {
+  min-height: 42px;
+  padding: 8px 40px 0 12px;
+  border-color: #d1d5db;
+  border-radius: 0.375rem;
+  font-size: 15px;
+}
+.multiselect-compacto ::v-deep .multiselect__single,
+.multiselect-compacto ::v-deep .multiselect__input,
+.multiselect-compacto ::v-deep .multiselect__placeholder {
+  font-size: 15px;
+  font-weight: 700;
+  color: #1f2937;
+  margin-bottom: 8px;
+  padding-top: 0;
+  min-height: 0;
+  line-height: 1.5;
+}
+.multiselect-compacto ::v-deep .multiselect__placeholder {
+  color: #9ca3af;
+  font-weight: 500;
+}
+.multiselect-compacto ::v-deep .multiselect__select {
+  height: 40px;
+}
+.multiselect-compacto ::v-deep .multiselect__tag {
+  margin-bottom: 6px;
+}
+.campo-etiqueta.mb-0 {
+  margin-bottom: 0;
+}
+/* Agregar referencias: select + botón en la misma línea */
+.fila-referencias {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.fila-referencias__select {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.fila-referencias__select ::v-deep .multiselect__tag {
+  background-color: #2A3A4D;
+  font-weight: 700;
+}
+.fila-referencias__select ::v-deep .multiselect__content-wrapper {
+  z-index: 60;
+}
+.boton-agregar {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 42px;
+  padding: 0 1rem;
+  border-radius: 0.375rem;
+  background-color: #00C09F;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+  white-space: nowrap;
+  transition: background-color 0.15s, opacity 0.15s;
+}
+.boton-agregar:hover:not(:disabled) {
+  background-color: #00a88b;
+}
+.boton-agregar:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.boton-agregar__contador {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background-color: #fff;
+  color: #007a65;
+  font-size: 13px;
+  line-height: 22px;
+  text-align: center;
+}
 .multiselect-referencia {
   min-width: 260px;
 }

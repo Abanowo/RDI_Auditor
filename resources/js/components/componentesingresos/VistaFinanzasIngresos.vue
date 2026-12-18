@@ -306,7 +306,7 @@
 
         <IngresoCard v-for="item in ingresosData" :key="item.id" :item="item" :usuario-actual="usuario"
           @generar="generarComplemento" @visualizar="visualizarComplemento" @enviar="enviarCorreoComplemento"
-          @editar="abrirModalEditarIngreso" @eliminar="eliminarFila" @ver-desglose="abrirModalDesglose" />
+          @eliminar="eliminarFila" @ver-desglose="abrirModalDesglose" />
 
         <div v-if="!cargandoRegistros && ingresosData.length === 0"
           class="text-center py-16 text-lg text-gray-500 bg-white rounded-xl shadow-sm border border-gray-200 font-bold mt-4">
@@ -709,10 +709,6 @@
       :opciones-sucursal="opcionesSucursal" :saldo-base="saldoAEditar" @close="showModalEditarSaldo = false"
       @saldo-actualizado="onSaldoActualizado" />
 
-    <ModalEditarIngreso v-if="showModalEditarIngreso" :ingreso-base="ingresoAEditar"
-      :opciones-sucursal="opcionesSucursal" :opciones-banco="opcionesBanco" :opciones-cliente="opcionesClienteObj"
-      @close="showModalEditarIngreso = false" @ingreso-actualizado="onIngresoActualizadoDesdeModal" />
-
     <ModalComplementoPago :mostrar="showModalComplemento" :ingreso="ingresoParaComplemento"
       @cerrar="showModalComplemento = false" @generar="procesarComplementoBackend" />
 
@@ -722,8 +718,10 @@
     <ModalEnviarCorreo :mostrar="showModalEnviarCorreo" :ingreso="ingresoParaCorreo"
       @cerrar="showModalEnviarCorreo = false" />
 
+    <!-- Edición del ingreso y su desglose (reemplaza a ModalEditarIngreso) -->
     <ModalDesgloseIngreso v-if="showModalDesglose && ingresoParaDesglose" :ingreso-id="ingresoParaDesglose.id"
-      @close="showModalDesglose = false" @desglose-actualizado="onDesgloseActualizado" />
+      :opciones-banco="opcionesBanco" :opciones-cliente="opcionesClienteObj" @close="cerrarModalDesglose"
+      @desglose-actualizado="onDesgloseActualizado" />
 
     <!-- MODAL: REPORTE EXCEL DE INGRESOS -->
     <div v-if="reporte.abierto" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-6"
@@ -774,7 +772,6 @@ import IngresoCard from './IngresoCard.vue';
 import ModalNuevoIngreso from './ModalNuevoIngreso.vue';
 import ModalNuevoSaldoFavor from './ModalNuevoSaldoFavor.vue';
 import ModalEditarSaldoFavor from './ModalEditarSaldoFavor.vue';
-import ModalEditarIngreso from './ModalEditarIngreso.vue';
 import ModalComplementoPago from './ModalComplementoPago.vue';
 import ModalVerDocumento from './ModalVerDocumento.vue';
 import ModalEnviarCorreo from './ModalEnviarCorreo.vue';
@@ -787,7 +784,6 @@ export default {
     ModalNuevoIngreso,
     ModalNuevoSaldoFavor,
     ModalEditarSaldoFavor,
-    ModalEditarIngreso,
     ModalComplementoPago,
     ModalVerDocumento,
     ModalEnviarCorreo,
@@ -804,7 +800,6 @@ export default {
       showModal: false,
       showModalSaldo: false,
       showModalEditarSaldo: false,
-      showModalEditarIngreso: false,
       showModalComplemento: false,
       urlDocumentoActivo: '',
       urlXmlActivo: '',
@@ -815,7 +810,6 @@ export default {
       showModalDesglose: false,
       ingresoParaDesglose: null,
 
-      ingresoAEditar: null,
       saldoAEditar: null,
       ingresoParaComplemento: null,
 
@@ -1369,18 +1363,6 @@ export default {
       this.ingresoParaCorreo = item;
       this.showModalEnviarCorreo = true;
     },
-    abrirModalEditarIngreso(item) {
-      this.ingresoAEditar = item;
-      this.showModalEditarIngreso = true;
-    },
-    async onIngresoActualizadoDesdeModal() {
-      this.showModalEditarIngreso = false;
-      await Promise.all([
-        this.cargarIngresos(),
-        this.cargarSaldos(),
-        this.cargarFacturasHonorarios()
-      ]);
-    },
     async cargarCatalogos() {
       try {
         const response = await axios.get('/ingresos-conciliados/opciones');
@@ -1630,6 +1612,10 @@ export default {
     abrirModalDesglose(item) {
       this.ingresoParaDesglose = item;
       this.showModalDesglose = true;
+    },
+    cerrarModalDesglose() {
+      this.showModalDesglose = false;
+      this.ingresoParaDesglose = null;
     },
     async onDesgloseActualizado() {
       this.showModalDesglose = false;
