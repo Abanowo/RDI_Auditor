@@ -756,12 +756,14 @@ class Importacion extends Model
         // Desglose de complementarios con las facturas del expediente
         // (Reacomodo, Entrega no realizada, Incumplimiento, Logipuerto, Reprogramacion, Almacenaje).
         // Va en la empresa cuya prefactura trae la sección de complementarios; si ninguna la trae, en la Importadora.
-        $desglose = $this->desgloseServiciosComplementarios($refrescar)['conceptos'];
+        $desgloseCompleto = $this->desgloseServiciosComplementarios($refrescar);
+        $desglose         = $desgloseCompleto['conceptos'];
+        $maniobrasNota    = $desgloseCompleto['maniobras'];
 
         $empresas = ['Importadora' => $importadora, 'Comercializadora' => $comercializadora];
 
         $empresaDesglose = null;
-        if (! empty($desglose)) {
+        if (! empty($desglose) || ! empty($maniobrasNota)) {
             foreach ($empresas as $empresa => $split) {
                 if ($split && ! empty($this->serviciosComplementarios($split))) {
                     $empresaDesglose = $empresa;
@@ -777,11 +779,14 @@ class Importacion extends Model
                 continue;
             }
 
-            $complementarios = $empresa === $empresaDesglose
+            $esEmpresaDesglose = $empresa === $empresaDesglose;
+
+            $complementarios = $esEmpresaDesglose && ! empty($desglose)
                 ? $desglose
                 : $this->serviciosComplementarios($split);   // respaldo: partidas de la prefactura
 
             $grupos = array_filter([
+                'Maniobras'                  => $esEmpresaDesglose ? $maniobrasNota : [],
                 'Servicios Complementarios'  => $complementarios,
                 'Servicios Extraordinarios'  => $this->serviciosExtraordinarios($split),
             ]);
@@ -848,6 +853,35 @@ class Importacion extends Model
         'conexion'           => ['Conexion',           '/CONEXION/'],
     ];
 
+    /**
+     * Renglones de maniobras de terminal y el nombre con el que salen en la nota.
+     * La factura que trae MUELLAJE es la entrega original: sus maniobras se suman
+     * como "Maniobras en Terminal". Las maniobras de cualquier otra factura
+     * (por reprogramación, reingreso, etc.) se listan aparte con estos nombres.
+     */
+    const CONCEPTOS_MANIOBRAS_TERMINAL = [
+        'muellaje'      => ['Muellaje',             '/MUELLAJE/'],
+        'recargo'       => ['Recargo de Seguridad', '/RECARGO\s*(DE\s*)?SEGURIDAD/'],
+        'entrega_lleno' => ['Entrega Lleno',        '/ENTREGA\s*LLENO/'],
+        'muelle_patio'  => ['Muelle - Patio',       '/MUELLE\s*PATIO/'],
+    ];
+
+    /**
+     * Emisores que siempre son terminal. Además, cualquier factura que traiga renglones
+     * de Control documental o Maniobras de terminal se trata como factura de terminal,
+     * sin importar la carpeta del expediente donde esté guardada.
+     */
+    const EMISORES_TERMINAL = ['SSA MEXICO'];
+
+    /**
+     * Nombres cortos para complementarios que no están en CONCEPTOS_COMPLEMENTARIOS.
+     * expresión sobre la descripción normalizada => nombre a mostrar
+     */
+    const NOMBRES_COMPLEMENTARIOS_TERMINAL = [
+        '/SERVICIO\s*DE\s*ADMINISTRACI/' => 'Serv. de Admin y Ctrl',
+        '/RECEPCION\s*LLENO/'            => 'Recepcion Lleno',
+    ];
+
     /** Conceptos cuya factura se divide entre los contenedores (igual que en el GPC) */
     const COMPLEMENTARIOS_POR_CONTENEDOR = ['incumplimiento', 'entrega', 'reprogramacion', 'almacenaje'];
 
@@ -878,6 +912,7 @@ class Importacion extends Model
         $sumas      = [];   // clave => monto (complementarios)
         $nombres    = [];   // clave => nombre a mostrar
         $sumasFijas = [];   // clave fija => monto (maniobras, control documental, conexión)
+        $maniobrasPorFactura = [];   // [['es_base' => bool, 'renglones' => [[clave, monto], ...]], ...]
 
         foreach ($this->facturasExpediente($refrescar) as $factura) {
             $flags = $this->carpetaFlags($factura['carpeta']);
@@ -886,7 +921,7 @@ class Importacion extends Model
             }
 
             $xml        = $this->leerXmlFactura($factura['ruta_xml']);
-            $esTerminal = $flags['term'] && ! $flags['prov'];
+            $esTerminal = $this->esFacturaTerminal($flags, $xml);
 
             $base = [
                 'archivo'  => $factura['nombre'],
@@ -913,7 +948,13 @@ class Importacion extends Model
                         // 1. Concepto fijo de terminal
                         $fijo = $this->conceptoFijoTerminal($texto);
                         if ($fijo) {
-                            $partidas[] = ['tipo' => 'fijo', 'concepto' => $fijo, 'renglon' => $renglon['descripcion'], 'monto' => $monto];
+                            $partidas[] = [
+                                'tipo'      => 'fijo',
+                                'concepto'  => $fijo,
+                                'maniobra'  => $fijo === 'maniobras' ? $this->conceptoManiobraTerminal($texto) : null,
+                                'renglon'   => $renglon['descripcion'],
+                                'monto'     => $monto,
+                            ];
                             continue;
                         }
 
@@ -954,6 +995,8 @@ class Importacion extends Model
 
             // Contenedores de la factura (para la división)
             $contsFactura = count($this->contenedoresEnTexto(implode(' ', array_column($xml['conceptos'], 'descripcion'))));
+
+            $maniobrasFactura = ['es_base' => false, 'renglones' => []];
 
             foreach ($partidas as $partida) {
                 $clave = $partida['concepto'];
@@ -1009,6 +1052,13 @@ class Importacion extends Model
 
                 if ($partida['tipo'] === 'fijo') {
                     $sumasFijas[$clave] = ($sumasFijas[$clave] ?? 0) + $montoFinal;
+
+                    if ($clave === 'maniobras' && $partida['maniobra']) {
+                        $maniobrasFactura['renglones'][] = [$partida['maniobra'], $montoFinal];
+                        if ($partida['maniobra'] === 'muellaje') {
+                            $maniobrasFactura['es_base'] = true;
+                        }
+                    }
                 } else {
                     $sumas[$clave] = ($sumas[$clave] ?? 0) + $montoFinal;
                 }
@@ -1022,11 +1072,16 @@ class Importacion extends Model
                     'monto'        => $montoFinal,
                 ];
             }
+
+            if (! empty($maniobrasFactura['renglones'])) {
+                $maniobrasPorFactura[] = $maniobrasFactura;
+            }
         }
 
-        // Complementarios: primero los conocidos (en su orden), después los nuevos en el orden en que aparecieron
+        // Complementarios: primero los nuevos (en el orden en que aparecieron), después los conocidos en su orden
         $conceptos = [];
-        $orden     = array_merge(array_keys(self::CONCEPTOS_COMPLEMENTARIOS), array_keys($sumas));
+        $nuevos    = array_values(array_filter(array_keys($sumas), fn ($c) => ! isset(self::CONCEPTOS_COMPLEMENTARIOS[$c])));
+        $orden     = array_merge($nuevos, array_keys(self::CONCEPTOS_COMPLEMENTARIOS));
         foreach (array_unique($orden) as $clave) {
             if (isset($sumas[$clave]) && round($sumas[$clave], 2) != 0.0) {
                 $conceptos[] = ['descripcion' => $nombres[$clave], 'monto' => round($sumas[$clave], 2)];
@@ -1040,11 +1095,80 @@ class Importacion extends Model
             }
         }
 
+        // Maniobras para la nota: la entrega original (factura con Muellaje) como "Maniobras en Terminal"
+        // y las maniobras de las demás facturas por concepto.
+        $maniobrasBase   = null;
+        $maniobrasExtras = [];
+        foreach ($maniobrasPorFactura as $f) {
+            if ($f['es_base'] && $maniobrasBase === null) {
+                $maniobrasBase = round(array_sum(array_column($f['renglones'], 1)), 2);
+                continue;
+            }
+            foreach ($f['renglones'] as [$claveManiobra, $montoManiobra]) {
+                $maniobrasExtras[$claveManiobra] = ($maniobrasExtras[$claveManiobra] ?? 0) + $montoManiobra;
+            }
+        }
+
+        // Solo se muestran si hubo maniobras adicionales a la entrega original
+        $maniobras = [];
+        if (! empty($maniobrasExtras)) {
+            if ($maniobrasBase !== null) {
+                $maniobras[] = ['descripcion' => 'Maniobras en Terminal', 'monto' => $maniobrasBase];
+            }
+            foreach (self::CONCEPTOS_MANIOBRAS_TERMINAL as $claveManiobra => [$nombreManiobra]) {
+                if (isset($maniobrasExtras[$claveManiobra]) && round($maniobrasExtras[$claveManiobra], 2) != 0.0) {
+                    $maniobras[] = ['descripcion' => $nombreManiobra, 'monto' => round($maniobrasExtras[$claveManiobra], 2)];
+                }
+            }
+        }
+
         return $this->desgloseComplementariosMemo = [
             'conceptos'          => $conceptos,
+            'maniobras'          => $maniobras,
             'conceptos_terminal' => $conceptosTerminal,
             'facturas'           => $detalle,
         ];
+    }
+
+    /**
+     * Una factura es de terminal si está en la carpeta TERMINAL, si el emisor es una terminal
+     * conocida, o si trae renglones de Control documental o Maniobras de terminal
+     * (aunque esté guardada en PROVEEDORES).
+     */
+    protected function esFacturaTerminal(array $flags, array $xml): bool
+    {
+        if ($flags['term'] && ! $flags['prov']) {
+            return true;
+        }
+
+        $emisor = $this->textoNormalizado($xml['emisor']);
+        foreach (self::EMISORES_TERMINAL as $nombre) {
+            if ($emisor !== '' && Str::contains($emisor, $this->textoNormalizado($nombre))) {
+                return true;
+            }
+        }
+
+        foreach ($xml['conceptos'] as $renglon) {
+            $clave = $this->conceptoFijoTerminal($this->textoNormalizado($renglon['descripcion']));
+            // La conexión sola no basta: también la facturan proveedores
+            if ($clave === 'maniobras' || $clave === 'control_documental') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Clave de CONCEPTOS_MANIOBRAS_TERMINAL del renglón de maniobras. */
+    protected function conceptoManiobraTerminal(string $texto): ?string
+    {
+        foreach (self::CONCEPTOS_MANIOBRAS_TERMINAL as $clave => [, $expresion]) {
+            if (preg_match($expresion, $texto)) {
+                return $clave;
+            }
+        }
+
+        return null;
     }
 
     /** Clave de CONCEPTOS_FIJOS_TERMINAL si el renglón es un concepto fijo de terminal. */
@@ -1067,6 +1191,13 @@ class Importacion extends Model
      */
     protected function nombreConceptoNuevo(string $descripcion): string
     {
+        $normalizado = $this->textoNormalizado($descripcion);
+        foreach (self::NOMBRES_COMPLEMENTARIOS_TERMINAL as $expresion => $nombre) {
+            if (preg_match($expresion, $normalizado)) {
+                return $nombre;
+            }
+        }
+
         // Lo que va después de la primera coma es detalle (", im 1-3 DIA", ", impo")
         $t = trim(explode(',', $descripcion)[0]) !== '' ? explode(',', $descripcion)[0] : $descripcion;
 
@@ -1074,6 +1205,7 @@ class Importacion extends Model
         $t = preg_replace('/\b\d+\s*-\s*\d+\s*(DIAS?)?\b/iu', ' ', $t);                  // rangos (1-3 DIA)
         $t = preg_replace('/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/', ' ', $t);       // fechas
         $t = preg_replace('/\b\d+([.,]\d+)?\s*(\'|"|PIES|FT|DIAS?)?(?=\s|$|[,.;])/iu', ' ', $t); // números / medidas
+        $t = preg_replace('/\b(DI|DIA|DIAS|IM|IMPO|EXPO)\b\.?/iu', ' ', $t);           // abreviaturas sueltas
         $t = preg_replace('/\s+/', ' ', $t);
         $t = trim($t, " \t\n\r\0\x0B,.;:-'\"");
 
