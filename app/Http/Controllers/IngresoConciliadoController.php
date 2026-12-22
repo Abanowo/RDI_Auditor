@@ -560,7 +560,7 @@ class IngresoConciliadoController extends Controller
             $pedimentosDesglosados = [];
 
             if (empty($numerosEncontrados)) {
-                $valDisplay = !empty($pedimentoBlock) ? $pedimentoBlock : (!empty($facturaSCBlock) ? $facturaSCBlock : 'S/F');
+                $valDisplay = !empty($pedimentoBlock) ? $pedimentoBlock : (!empty($facturaSCBlock) ? $facturaSCBlock : '');
                 $pedimentosDesglosados[] = ['clean' => $valDisplay, 'display' => $valDisplay];
             } else {
                 foreach ($numerosEncontrados as $num) {
@@ -599,18 +599,31 @@ class IngresoConciliadoController extends Controller
 
                 $partesEtiqueta = [];
 
-                // 1. Folio SC / TR / INT (Si existe, va PRIMERO)
+                // Folio de la etiqueta según el tipo; si el Sheet no lo trae, va el pedimento en su lugar (no "S/F")
                 if ($esTransportactics) {
-                    $partesEtiqueta[] = 'TR: ' . ($folioTRBlock !== '' ? $folioTRBlock : 'S/F');
+                    $folioEtiqueta = $folioTRBlock !== '' ? 'TR: ' . $folioTRBlock : '';
                 } elseif ($esIntshipperts) {
-                    $partesEtiqueta[] = 'INT: ' . ($folioIntshipperts !== '' ? $folioIntshipperts : 'S/F');
+                    $folioEtiqueta = $folioIntshipperts !== '' ? 'INT: ' . $folioIntshipperts : '';
                 } else {
-                    $partesEtiqueta[] = !empty($folioSCPrincipal) ? $folioSCPrincipal : 'S/F';
+                    $folioEtiqueta = !empty($folioSCPrincipal) ? $folioSCPrincipal : '';
                 }
 
-                // 2. Pedimento (Se incluye si existe y no es idéntico al Folio SC)
-                if (!empty($pedDisplay) && $pedDisplay !== $folioSCPrincipal && $pedDisplay !== 'S/F') {
-                    $partesEtiqueta[] = $pedDisplay;
+                $pedimentoEtiqueta = ($pedDisplay !== 'S/F') ? trim((string) $pedDisplay) : '';
+
+                if ($folioEtiqueta !== '') {
+                    // 1. Folio SC / TR / INT primero
+                    $partesEtiqueta[] = $folioEtiqueta;
+
+                    // 2. Pedimento (si existe y no es igual al folio)
+                    if ($pedimentoEtiqueta !== '' && $pedimentoEtiqueta !== $folioSCPrincipal) {
+                        $partesEtiqueta[] = $pedimentoEtiqueta;
+                    }
+                } elseif ($pedimentoEtiqueta !== '') {
+                    // Sin folio en el Sheet: la etiqueta empieza con el pedimento
+                    $partesEtiqueta[] = $pedimentoEtiqueta;
+                } else {
+                    // Ni folio ni pedimento: último recurso
+                    $partesEtiqueta[] = 'S/F';
                 }
 
                 // 3. Cliente
