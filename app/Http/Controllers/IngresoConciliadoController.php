@@ -507,6 +507,17 @@ class IngresoConciliadoController extends Controller
                 $pedimentoBlock = $folioTRBlock;
             }
 
+            if (empty($pedimentoBlock)) {
+                foreach ($bloque as $colsBloque) {
+                    foreach ($colsBloque as $celdaBloque) {
+                        if (preg_match('/(?:\b(\d{4})\s*[-\/ ]\s*)?\b(\d{7})\b/', (string) $celdaBloque, $mPed)) {
+                            $pedimentoBlock = !empty($mPed[1]) ? $mPed[1] . '-' . $mPed[2] : $mPed[2];
+                            break 2;
+                        }
+                    }
+                }
+            }
+
             if (empty($pedimentoBlock) && !empty($facturaSCBlock)) {
                 $pedimentoBlock = $facturaSCBlock;
             }
@@ -560,7 +571,7 @@ class IngresoConciliadoController extends Controller
             $pedimentosDesglosados = [];
 
             if (empty($numerosEncontrados)) {
-                $valDisplay = !empty($pedimentoBlock) ? $pedimentoBlock : (!empty($facturaSCBlock) ? $facturaSCBlock : '');
+                $valDisplay = !empty($pedimentoBlock) ? $pedimentoBlock : (!empty($facturaSCBlock) ? $facturaSCBlock : 'S/F');
                 $pedimentosDesglosados[] = ['clean' => $valDisplay, 'display' => $valDisplay];
             } else {
                 foreach ($numerosEncontrados as $num) {
@@ -599,31 +610,18 @@ class IngresoConciliadoController extends Controller
 
                 $partesEtiqueta = [];
 
-                // Folio de la etiqueta según el tipo; si el Sheet no lo trae, va el pedimento en su lugar (no "S/F")
+                // 1. Folio SC / TR / INT (Si existe, va PRIMERO)
                 if ($esTransportactics) {
-                    $folioEtiqueta = $folioTRBlock !== '' ? 'TR: ' . $folioTRBlock : '';
+                    $partesEtiqueta[] = 'TR: ' . ($folioTRBlock !== '' ? $folioTRBlock : 'S/F');
                 } elseif ($esIntshipperts) {
-                    $folioEtiqueta = $folioIntshipperts !== '' ? 'INT: ' . $folioIntshipperts : '';
+                    $partesEtiqueta[] = 'INT: ' . ($folioIntshipperts !== '' ? $folioIntshipperts : 'S/F');
                 } else {
-                    $folioEtiqueta = !empty($folioSCPrincipal) ? $folioSCPrincipal : '';
+                    $partesEtiqueta[] = !empty($folioSCPrincipal) ? $folioSCPrincipal : 'S/F';
                 }
 
-                $pedimentoEtiqueta = ($pedDisplay !== 'S/F') ? trim((string) $pedDisplay) : '';
-
-                if ($folioEtiqueta !== '') {
-                    // 1. Folio SC / TR / INT primero
-                    $partesEtiqueta[] = $folioEtiqueta;
-
-                    // 2. Pedimento (si existe y no es igual al folio)
-                    if ($pedimentoEtiqueta !== '' && $pedimentoEtiqueta !== $folioSCPrincipal) {
-                        $partesEtiqueta[] = $pedimentoEtiqueta;
-                    }
-                } elseif ($pedimentoEtiqueta !== '') {
-                    // Sin folio en el Sheet: la etiqueta empieza con el pedimento
-                    $partesEtiqueta[] = $pedimentoEtiqueta;
-                } else {
-                    // Ni folio ni pedimento: último recurso
-                    $partesEtiqueta[] = 'S/F';
+                // 2. Pedimento (Se incluye si existe y no es idéntico al Folio SC)
+                if (!empty($pedDisplay) && $pedDisplay !== $folioSCPrincipal && $pedDisplay !== 'S/F') {
+                    $partesEtiqueta[] = $pedDisplay;
                 }
 
                 // 3. Cliente
@@ -2971,11 +2969,40 @@ class IngresoConciliadoController extends Controller
         $totalPagoProveedor = 0;
         $urlsProcesadas = [];
 
+        // Términos de los que no se encontró la operación (para el mensaje de error)
+        $sinPedimento = [];
+
         $tiposComprobante = (array) (request()->input('TIPO_COMPROBANTE') ?? request()->input('tipo_comprobante') ?? []);
         $tiposUpper = array_map('strtoupper', $tiposComprobante);
-        
+
         $permiteCfdi = empty($tiposUpper) || in_array('CFDI', $tiposUpper);
         $permiteGpc = empty($tiposUpper) || in_array('NOTA CARGO', $tiposUpper) || in_array('NOTACARGO', $tiposUpper) || in_array('GPC', $tiposUpper);
+
+        // Archivos de una operación en la API (con reintento; un timeout no tumba la búsqueda)
+        $obtenerArchivos = function (string $url, $idOp, string $etiqueta) {
+            try {
+                $respuesta = Http::withoutVerifying()
+                    ->connectTimeout(10)
+                    ->timeout(20)
+                    ->retry(2, 500, null, false)
+                    ->get($url);
+
+                if ($respuesta->successful() && is_array($respuesta->json())) {
+                    return $respuesta->json();
+                }
+
+                Log::warning("[TRANSPORTACTICS] {$etiqueta} sin respuesta válida", [
+                    'idOp'   => $idOp,
+                    'status' => $respuesta->status(),
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning("[TRANSPORTACTICS] {$etiqueta} falló", [
+                    'idOp'  => $idOp,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+            return null;
+        };
 
         foreach ($terminosBuscados as $termino) {
             $termLimpio = strtoupper(trim($termino));
@@ -2992,12 +3019,39 @@ class IngresoConciliadoController extends Controller
 
             $pedimentoBusqueda = trim($pedimentoBusqueda);
 
+            Log::info('[TRANSPORTACTICS] Término', [
+                'termino'           => $termino,
+                'pedimentoBusqueda' => $pedimentoBusqueda,
+            ]);
+
             $pedimentosDB = DB::table('pedimiento')
                 ->where('num_pedimiento', 'LIKE', "%{$pedimentoBusqueda}%")
                 ->orderBy('id_pedimiento', 'desc')
                 ->get();
 
+            // El término no es un pedimento (p. ej. la Factura SC 71477): se busca su pedimento en el Sheet
+            if ($pedimentosDB->isEmpty() || strlen(preg_replace('/[^0-9]/', '', $pedimentoBusqueda)) < 7) {
+                $pedimentoSheet = $this->pedimentoDesdeSheetPorFolio($pedimentoBusqueda, $sucursalLimpia);
+
+                Log::info('[TRANSPORTACTICS] Pedimento desde el Sheet', [
+                    'folio'     => $pedimentoBusqueda,
+                    'pedimento' => $pedimentoSheet,
+                ]);
+
+                if ($pedimentoSheet) {
+                    $pedimentoBusqueda = $pedimentoSheet;
+                    $pedimentosDB = DB::table('pedimiento')
+                        ->where('num_pedimiento', 'LIKE', "%{$pedimentoBusqueda}%")
+                        ->orderBy('id_pedimiento', 'desc')
+                        ->get();
+                }
+            }
+
             if ($pedimentosDB->isEmpty()) {
+                Log::info('[TRANSPORTACTICS] No hay pedimento en la tabla pedimiento', [
+                    'pedimentoBusqueda' => $pedimentoBusqueda,
+                ]);
+                $sinPedimento[] = $termino;
                 continue;
             }
 
@@ -3009,23 +3063,53 @@ class IngresoConciliadoController extends Controller
                 // Importaciones
                 $impos = DB::table('operaciones_importacion')->where('id_pedimiento', $pedDB->id_pedimiento)->get();
                 foreach ($impos as $imp) {
-                    $operacionesAExaminar[] = ['id' => $imp->id_importacion, 'tipo' => 'importaciones', 'clase' => 'App\Models\OperacionImportacion', 'pedimento_real' => $pedDB->num_pedimiento];
+                    $operacionesAExaminar[] = [
+                        'id'             => $imp->id_importacion,
+                        'tipo'           => 'importaciones',
+                        'clase'          => 'App\Models\OperacionImportacion',
+                        'pedimento_real' => $pedDB->num_pedimiento,
+                    ];
                     if (!empty($imp->parent)) {
-                        $operacionesAExaminar[] = ['id' => $imp->parent, 'tipo' => 'importaciones', 'clase' => 'App\Models\OperacionImportacion', 'pedimento_real' => $pedDB->num_pedimiento];
+                        $operacionesAExaminar[] = [
+                            'id'             => $imp->parent,
+                            'tipo'           => 'importaciones',
+                            'clase'          => 'App\Models\OperacionImportacion',
+                            'pedimento_real' => $pedDB->num_pedimiento,
+                        ];
                     }
                 }
 
                 // Exportaciones
                 $expos = DB::table('operaciones_exportacion')->where('id_pedimiento', $pedDB->id_pedimiento)->get();
                 foreach ($expos as $exp) {
-                    $operacionesAExaminar[] = ['id' => $exp->id_exportacion, 'tipo' => 'exportaciones', 'clase' => 'App\Models\OperacionExportacion', 'pedimento_real' => $pedDB->num_pedimiento];
+                    $operacionesAExaminar[] = [
+                        'id'             => $exp->id_exportacion,
+                        'tipo'           => 'exportaciones',
+                        'clase'          => 'App\Models\OperacionExportacion',
+                        'pedimento_real' => $pedDB->num_pedimiento,
+                    ];
                     if (!empty($exp->parent)) {
-                        $operacionesAExaminar[] = ['id' => $exp->parent, 'tipo' => 'exportaciones', 'clase' => 'App\Models\OperacionExportacion', 'pedimento_real' => $pedDB->num_pedimiento];
+                        $operacionesAExaminar[] = [
+                            'id'             => $exp->parent,
+                            'tipo'           => 'exportaciones',
+                            'clase'          => 'App\Models\OperacionExportacion',
+                            'pedimento_real' => $pedDB->num_pedimiento,
+                        ];
                     }
                 }
             }
 
-            $operacionesAExaminar = collect($operacionesAExaminar)->unique('id')->values()->all();
+            $operacionesAExaminar = collect($operacionesAExaminar)->unique(function ($o) {
+                return $o['tipo'] . '-' . $o['id'];
+            })->values()->all();
+
+            Log::info('[TRANSPORTACTICS] Operaciones a revisar', [
+                'pedimentoBusqueda' => $pedimentoBusqueda,
+                'pedimentos'        => $pedimentosDB->pluck('num_pedimiento')->all(),
+                'operaciones'       => array_map(function ($o) {
+                    return $o['tipo'] . '#' . $o['id'];
+                }, $operacionesAExaminar),
+            ]);
 
             foreach ($operacionesAExaminar as $op) {
                 $idOp = $op['id'];
@@ -3042,46 +3126,59 @@ class IngresoConciliadoController extends Controller
                 $bloquesArchivos = [];
 
                 // 1. Archivos UI normal (Ingresos)
-                $archivosNormales = $this->archivosApiOperacion(
+                $archivosNormales = $obtenerArchivos(
                     "https://sistema.intactics.com/v3/operaciones/{$tipoApi}/{$idOp}/get-files-momentaneo",
                     $idOp,
-                    'normal'
+                    'get-files-momentaneo'
                 );
-                if ($archivosNormales !== null) {
+                if (is_array($archivosNormales)) {
                     $bloquesArchivos[] = $archivosNormales;
                 }
 
-                // 2. Archivos Extras (TXT y Cuentas por Pagar). Si no responde, se sigue con los normales
-                $archivosExtras = $this->archivosApiOperacion(
+                // 2. Archivos extras (TXT y Cuentas por Pagar)
+                $archivosTxt = $obtenerArchivos(
                     "https://sistema.intactics.com/v3/operaciones/{$tipoApi}/{$idOp}/get-files-txt-momentaneo",
                     $idOp,
-                    'txt'
+                    'get-files-txt-momentaneo'
                 );
-                if ($archivosExtras !== null) {
-                    $bloquesArchivos[] = $archivosExtras;
+                if (is_array($archivosTxt)) {
+                    $bloquesArchivos[] = $archivosTxt;
                 }
 
                 $archivosPlanos = [];
 
                 foreach ($bloquesArchivos as $bloque) {
                     foreach ($bloque as $keySeccion => $contenido) {
-                        if (is_array($contenido)) {
-                            if (isset($contenido['name']) || isset($contenido['filename']) || isset($contenido['url'])) {
-                                if (!isset($contenido['pivot']['type'])) $contenido['pivot'] = ['type' => $keySeccion];
-                                $archivosPlanos[] = $contenido;
-                            } else {
-                                foreach ($contenido as $subItem) {
-                                    if (is_array($subItem)) {
-                                        if (!isset($subItem['pivot']['type'])) {
-                                            $subItem['pivot'] = ['type' => is_string($keySeccion) ? $keySeccion : 'DESCONOCIDO'];
-                                        }
-                                        $archivosPlanos[] = $subItem;
+                        if (!is_array($contenido)) {
+                            continue;
+                        }
+
+                        if (isset($contenido['name']) || isset($contenido['filename']) || isset($contenido['url'])) {
+                            if (!isset($contenido['pivot']['type'])) {
+                                $contenido['pivot'] = ['type' => $keySeccion];
+                            }
+                            $archivosPlanos[] = $contenido;
+                        } else {
+                            foreach ($contenido as $subItem) {
+                                if (is_array($subItem)) {
+                                    if (!isset($subItem['pivot']['type'])) {
+                                        $subItem['pivot'] = ['type' => is_string($keySeccion) ? $keySeccion : 'DESCONOCIDO'];
                                     }
+                                    $archivosPlanos[] = $subItem;
                                 }
                             }
                         }
                     }
                 }
+
+                Log::info('[TRANSPORTACTICS] Archivos de la operación', [
+                    'idOp'     => $idOp,
+                    'tipo'     => $tipoApi,
+                    'archivos' => array_map(function ($a) {
+                        $nombre = $a['name'] ?? $a['filename'] ?? $a['file_name'] ?? $a['original_name'] ?? '';
+                        return $nombre . ' [' . ($a['pivot']['type'] ?? '') . ']';
+                    }, $archivosPlanos),
+                ]);
 
                 foreach ($archivosPlanos as $archivo) {
                     $nombreReal = $archivo['name'] ?? $archivo['filename'] ?? $archivo['file_name'] ?? $archivo['original_name'] ?? '';
@@ -3111,92 +3208,127 @@ class IngresoConciliadoController extends Controller
 
                     $pivotNormalizado = str_replace([' ', '-', '_'], '', $pivotType);
 
-                    $esCarpetaCuentasPagar = str_contains($pivotNormalizado, 'CUENTASPORPAGAR') 
+                    $esCarpetaCuentasPagar = str_contains($pivotNormalizado, 'CUENTASPORPAGAR')
                                           || str_contains($pivotNormalizado, 'CUENTASPAGAR')
                                           || str_starts_with($nombreArchivo, 'FN');
 
                     $esCarpetaTransportactics = str_contains($pivotNormalizado, 'TRANSPORTACTICS') && !$esCarpetaCuentasPagar;
 
-                    if ($ext === 'xml' && ($esCarpetaTransportactics || $esCarpetaCuentasPagar)) {
-                        $datosFactura = $this->extraerDatosXML($urlNormal);
-                        $montoXML = (float) ($datosFactura['total'] ?? 0);
+                    if ($ext !== 'xml' || (!$esCarpetaTransportactics && !$esCarpetaCuentasPagar)) {
+                        continue;
+                    }
 
-                        $esGpcODocumento = $datosFactura['es_gpc'] 
-                                        || str_contains($nombreArchivo, 'NOTACARGO') 
-                                        || str_contains($nombreArchivo, 'NOTA_CARGO') 
-                                        || str_contains($nombreArchivo, 'GPC')
-                                        || str_contains($pivotNormalizado, 'NOTACARGO')
-                                        || str_contains($pivotNormalizado, 'GPC');
+                    $datosFactura = $this->extraerDatosXML($urlNormal);
+                    $montoXML = (float) ($datosFactura['total'] ?? 0);
 
-                        if ($montoXML > 0) {
-                            if ($esCarpetaTransportactics) {
-                                if ($esGpcODocumento) {
-                                    if (!$permiteGpc) {
-                                        continue;
-                                    }
-                                    $urlsProcesadas[] = $urlNormal;
-                                    $totalGpc += $montoXML;
-                                    $montoGpcOp += $montoXML;
-                                } else {
-                                    if (!$permiteCfdi) {
-                                        continue;
-                                    }
-                                    $urlsProcesadas[] = $urlNormal;
-                                    $totalFleteCfdi += $montoXML;
-                                    $montoCfdiOp += $montoXML;
-                                    $metodoXml = $datosFactura['metodo_pago'] ?? null;
-                                    if ($metodoXml && $resultados['metodo_pago'] !== 'PPD') {
-                                        $resultados['metodo_pago'] = $metodoXml;
-                                    }
-                                    
-                                    if (empty($facturaFleteOp) && !empty($datosFactura['folio'])) {
-                                        $facturaFleteOp = $datosFactura['folio'];
-                                    }
-                                }
+                    Log::info('[TRANSPORTACTICS] XML leído', [
+                        'idOp'          => $idOp,
+                        'archivo'       => $nombreReal,
+                        'carpeta'       => $pivotType,
+                        'cuentas_pagar' => $esCarpetaCuentasPagar,
+                        'total'         => $montoXML,
+                        'folio'         => $datosFactura['folio'] ?? null,
+                        'es_gpc'        => $datosFactura['es_gpc'] ?? null,
+                        'metodo_pago'   => $datosFactura['metodo_pago'] ?? null,
+                    ]);
 
-                                if (!empty($datosFactura['folio']) && !in_array($datosFactura['folio'], $resultados['folio_sc'])) {
-                                    $resultados['folio_sc'][] = $datosFactura['folio'];
-                                }
+                    if ($montoXML <= 0) {
+                        continue;
+                    }
+
+                    $esGpcODocumento = !empty($datosFactura['es_gpc'])
+                                    || str_contains($nombreArchivo, 'NOTACARGO')
+                                    || str_contains($nombreArchivo, 'NOTA_CARGO')
+                                    || str_contains($nombreArchivo, 'GPC')
+                                    || str_contains($pivotNormalizado, 'NOTACARGO')
+                                    || str_contains($pivotNormalizado, 'GPC');
+
+                    if ($esCarpetaTransportactics) {
+                        if ($esGpcODocumento) {
+                            if (!$permiteGpc) {
+                                continue;
+                            }
+                            $urlsProcesadas[] = $urlNormal;
+                            $totalGpc += $montoXML;
+                            $montoGpcOp += $montoXML;
+                        } else {
+                            if (!$permiteCfdi) {
+                                continue;
+                            }
+                            $urlsProcesadas[] = $urlNormal;
+                            $totalFleteCfdi += $montoXML;
+                            $montoCfdiOp += $montoXML;
+
+                            // El método de pago sale del XML; si alguna factura es PPD, el ingreso es PPD
+                            $metodoXml = $datosFactura['metodo_pago'] ?? null;
+                            if ($metodoXml && $resultados['metodo_pago'] !== 'PPD') {
+                                $resultados['metodo_pago'] = $metodoXml;
                             }
 
-                            if ($esCarpetaCuentasPagar) {
-                                $urlsProcesadas[] = $urlNormal;
-                                $totalPagoProveedor += $montoXML;
-                                $montoPagoProveedorOp += $montoXML;
-                                
-                                if (!empty($datosFactura['folio']) && !in_array($datosFactura['folio'], $resultados['folio_sc'])) {
-                                    $resultados['folio_sc'][] = $datosFactura['folio'];
-                                }
+                            if (empty($facturaFleteOp) && !empty($datosFactura['folio'])) {
+                                $facturaFleteOp = $datosFactura['folio'];
                             }
+                        }
+
+                        if (!empty($datosFactura['folio']) && !in_array($datosFactura['folio'], $resultados['folio_sc'])) {
+                            $resultados['folio_sc'][] = $datosFactura['folio'];
+                        }
+                    }
+
+                    if ($esCarpetaCuentasPagar) {
+                        $urlsProcesadas[] = $urlNormal;
+                        $totalPagoProveedor += $montoXML;
+                        $montoPagoProveedorOp += $montoXML;
+
+                        if (!empty($datosFactura['folio']) && !in_array($datosFactura['folio'], $resultados['folio_sc'])) {
+                            $resultados['folio_sc'][] = $datosFactura['folio'];
                         }
                     }
                 }
 
+                $montoFleteOp = $montoCfdiOp > 0 ? $montoCfdiOp : $montoGpcOp;
+
                 $resultados['operaciones'][] = [
-                    'id'               => $idOp,
-                    'type'             => $opType,
-                    'folio'            => $pedimentoOpStr,
-                    'referencia'       => $pedimentoOpStr,
-                    'monto_cfdi'       => round($montoCfdiOp > 0 ? $montoCfdiOp : $montoGpcOp, 2),
-                    'monto_gpc'        => 0, // Transportactics usa flete y pago proveedor
-                    
-                    'flete'            => round($montoCfdiOp > 0 ? $montoCfdiOp : $montoGpcOp, 2),
-                    'pago_proveedor'   => round($montoPagoProveedorOp, 2),
-                    'ganancia'         => round(($montoCfdiOp > 0 ? $montoCfdiOp : $montoGpcOp) - $montoPagoProveedorOp, 2),
-                    
-                    'factura_flete'    => $facturaFleteOp,
-                    'proveedor_flete'  => 'TRANSPORTACTICS',
+                    'id'              => $idOp,
+                    'type'            => $opType,
+                    'folio'           => $pedimentoOpStr,
+                    'referencia'      => $pedimentoOpStr,
+                    'pedimento'       => $pedimentoOpStr,
+                    'folio_factura'   => $facturaFleteOp ? ($this->normalizarFolioFactura($facturaFleteOp) ?: null) : null,
+                    'monto_cfdi'      => round($montoFleteOp, 2),
+                    'monto_gpc'       => 0, // Transportactics usa flete y pago proveedor
+                    'flete'           => round($montoFleteOp, 2),
+                    'pago_proveedor'  => round($montoPagoProveedorOp, 2),
+                    'ganancia'        => round($montoFleteOp - $montoPagoProveedorOp, 2),
+                    'factura_flete'   => $facturaFleteOp,
+                    'proveedor_flete' => 'TRANSPORTACTICS',
                 ];
             }
         }
 
         $montoFleteFinal = $totalFleteCfdi > 0 ? $totalFleteCfdi : $totalGpc;
-        
-        $resultados['flete']          = $montoFleteFinal; 
+
+        $resultados['flete']          = round($montoFleteFinal, 2);
         $resultados['honorarios']     = 0;
         $resultados['pago_proveedor'] = round($totalPagoProveedor, 2);
 
+        Log::info('[TRANSPORTACTICS] Resultado', [
+            'terminos'       => $terminosBuscados,
+            'flete_cfdi'     => $totalFleteCfdi,
+            'gpc'            => $totalGpc,
+            'pago_proveedor' => $totalPagoProveedor,
+            'tipos'          => $tiposUpper,
+            'sin_pedimento'  => $sinPedimento,
+        ]);
+
         if ($montoFleteFinal == 0 && $totalPagoProveedor == 0) {
+            if (!empty($sinPedimento) && empty($resultados['operaciones'])) {
+                return response()->json([
+                    'error' => 'No se encontró la operación de: ' . implode(', ', $sinPedimento)
+                        . '. En el Sheet ese renglón no tiene pedimento; captúralo y vuelve a buscar.',
+                ], 404);
+            }
+
             return response()->json(['error' => 'No se logró extraer ningún XML admisible con los filtros seleccionados.'], 404);
         }
 
@@ -3205,6 +3337,103 @@ class IngresoConciliadoController extends Controller
         $resultados['operaciones'] = collect($resultados['operaciones'])->unique('id')->values()->all();
 
         return response()->json($resultados);
+    }
+
+    /**
+     * Busca en el Google Sheet el pedimento (7 dígitos) del renglón cuya Factura SC o folio TR es $folio.
+     * Se usa cuando la referencia de Transportactics trae la Factura SC en lugar del pedimento
+     * (p. ej. "TR: NOG6929 - 71477 - ALIMENTOS SOLES").
+     * Revisa el renglón del folio y los renglones vecinos del mismo bloque (mismo cliente).
+     */
+    private function pedimentoDesdeSheetPorFolio(string $folio, ?string $ciudadBase): ?string
+    {
+        $folioNumero = ltrim(preg_replace('/[^0-9]/', '', $folio), '0');
+        if ($folioNumero === '' || empty($ciudadBase)) {
+            return null;
+        }
+
+        $spreadsheetId = app()->environment('production')
+            ? '1f_I9miUfQb5Xl379DNP1fciHUEYAU6MrM832Z6QqSi0'
+            : '17hBoRx5u5jxi2hqHiC98zX-3lqF0w5tTkHBzElCHwDM';
+        $ciudad = strtoupper(trim($ciudadBase));
+        $pestanas = array_unique([$ciudad, $ciudad . ' IMPO', $ciudad . ' EXPO']);
+
+        foreach ($pestanas as $pestana) {
+            try {
+                $csvUrl = "https://docs.google.com/spreadsheets/d/{$spreadsheetId}/gviz/tq?tqx=out:csv&sheet=" . rawurlencode($pestana);
+                $res = Http::withoutVerifying()->timeout(15)->get($csvUrl);
+            } catch (\Throwable $e) {
+                Log::warning('[TRANSPORTACTICS] No se pudo leer el Sheet', ['pestana' => $pestana, 'error' => $e->getMessage()]);
+                continue;
+            }
+
+            $body = $res->successful() ? $res->body() : '';
+            if ($body === '' || str_contains($body, 'google.visualization.Query') || str_contains($body, '<html')) {
+                continue;
+            }
+
+            $stream = fopen('php://memory', 'r+');
+            fwrite($stream, $body);
+            rewind($stream);
+            $filas = [];
+            while (($cols = fgetcsv($stream)) !== false) {
+                $filas[] = $cols;
+            }
+            fclose($stream);
+
+            $pedimentoDeFila = function ($cols) use ($folioNumero) {
+                foreach ($cols as $celda) {
+                    // Pedimento: 7 dígitos (puede venir como "3711-6002000" o "3711 6002000")
+                    if (preg_match('/(?:\b\d{4}\s*[-\/ ]\s*)?\b(\d{7})\b/', (string) $celda, $m) && $m[1] !== $folioNumero) {
+                        return $m[1];
+                    }
+                }
+                return null;
+            };
+
+            foreach ($filas as $i => $cols) {
+                // ¿Este renglón trae el folio (Factura SC "71477" / "F-71477" o folio TR "NOG6929")?
+                $tieneFolio = false;
+                foreach ($cols as $celda) {
+                    $numeroCelda = ltrim(preg_replace('/[^0-9]/', '', (string) $celda), '0');
+                    if ($numeroCelda === $folioNumero && strlen(trim((string) $celda)) <= 15) {
+                        $tieneFolio = true;
+                        break;
+                    }
+                }
+                if (!$tieneFolio) {
+                    continue;
+                }
+
+                // 1) El mismo renglón
+                $pedimento = $pedimentoDeFila($cols);
+                if ($pedimento) {
+                    return $pedimento;
+                }
+
+                // 2) Renglones del mismo bloque: hacia arriba hasta el renglón con cliente, y hacia abajo hasta el siguiente cliente
+                for ($j = $i - 1; $j >= max(0, $i - 15); $j--) {
+                    $pedimento = $pedimentoDeFila($filas[$j]);
+                    if ($pedimento) {
+                        return $pedimento;
+                    }
+                    if (trim((string) ($filas[$j][1] ?? '')) !== '') {
+                        break; // inicio del bloque (columna B = cliente)
+                    }
+                }
+                for ($j = $i + 1; $j <= min(count($filas) - 1, $i + 15); $j++) {
+                    if (trim((string) ($filas[$j][1] ?? '')) !== '') {
+                        break; // empieza otro bloque
+                    }
+                    $pedimento = $pedimentoDeFila($filas[$j]);
+                    if ($pedimento) {
+                        return $pedimento;
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -6150,6 +6379,7 @@ class IngresoConciliadoController extends Controller
                         'factura_maniobras'   => $textoOp('factura_maniobras', 'factura_maniobras'),
                         'detalle_maniobras'   => $this->obtenerDetalleManiobras($op, $request, $totalElementos),
                         'proveedor_flete'     => $textoOp('proveedor_flete', 'proveedor_flete'),
+                        'factura_flete'       => $textoOp('factura_flete', 'factura_flete'),
                         'proveedor_muestras'  => $textoOp('proveedor_muestras', 'proveedor_muestras'),
                         'factura_muestras'    => $textoOp('factura_muestras', 'factura_muestras'),
                         'proveedor_llc'       => $textoOp('proveedor_llc', 'proveedor_llc'),
