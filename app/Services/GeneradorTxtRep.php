@@ -103,6 +103,11 @@ class GeneradorTxtRep
     /** @var array */
     private $advertencias = [];
 
+    private $filasIncluidas = [];
+
+    /** @var bool El último REP salió solo de los renglones marcados */
+    private $porOperacion = false;
+
     /** @var array Caché de XML descargados: url => datos */
     private $cacheXml = [];
 
@@ -173,6 +178,8 @@ class GeneradorTxtRep
         $this->errores = [];
         $this->advertencias = [];
         $this->resumen = [];
+        $this->filasIncluidas = [];
+        $this->porOperacion = false;
 
         $empresaId = !empty($opciones['empresa_id']) ? (int) $opciones['empresa_id'] : (int) $ingreso->cliente_id;
 
@@ -238,7 +245,9 @@ class GeneradorTxtRep
 
         // 2b. Si la factura se emitió a otra razón social, el REP va a nombre del receptor del XML
         if (!empty($documentos)) {
-            $perfil = $this->perfilSegunReceptor($perfil, $json, $documentos, $sucursal);
+            $perfil = $this->empresaEmisora($sucursal) === 'INTSHIPPERTS'
+                ? $this->perfilDesdeReceptorXml($perfil, $documentos)
+                : $this->perfilSegunReceptor($perfil, $json, $documentos, $sucursal);
             if ($perfil === null) {
                 return [];
             }
@@ -297,6 +306,74 @@ class GeneradorTxtRep
         }
 
         return '';
+    }
+
+    /**
+     * Intshipperts: los datos fiscales del cliente en el REP salen del Receptor del XML de la factura
+     * (RFC, razón social y, si vienen, código postal y régimen fiscal). El cteCodigo y el domicilio
+     * se quedan como los trae el endpoint del cliente.
+     */
+    private function perfilDesdeReceptorXml(array $perfil, array $documentos): ?array
+    {
+        $receptores = [];
+        foreach ($documentos as $documento) {
+            $receptor = $documento['receptor'] ?? null;
+            if (!is_array($receptor) || (trim((string) $receptor['rfc']) === '' && trim((string) $receptor['nombre']) === '')) {
+                continue;
+            }
+            $receptores[$this->llaveReceptor($receptor)] = $receptor;
+        }
+
+        if (empty($receptores)) {
+            $this->advertencias['receptor_xml'] = 'No se encontró el XML de la factura de Intshipperts; el REP se generó con los datos del cliente del endpoint. Revisa la razón social y el RFC.';
+            return $perfil;
+        }
+
+        if (count($receptores) > 1) {
+            $nombres = array_map(function ($r) {
+                return trim($r['nombre'] . ' (' . $r['rfc'] . ')');
+            }, array_values($receptores));
+            $this->errores['cteRFC'] = 'Las facturas del REP se emitieron a razones sociales distintas: ' . implode(', ', $nombres)
+                . '. Genera un REP por cada razón social.';
+            return null;
+        }
+
+        $receptor = reset($receptores);
+        $rfc = $this->soloRfc((string) $receptor['rfc']);
+        $nombre = trim((string) $receptor['nombre']);
+
+        if ($rfc === '' || $nombre === '') {
+            $this->errores['cteRFC'] = 'El XML de la factura de Intshipperts no trae el RFC o el nombre del Receptor.';
+            return null;
+        }
+
+        $campos = (array) ($perfil['campos'] ?? []);
+        $campos['cteRFC'] = $rfc;
+        $campos['cteRAZONSOCIAL'] = $nombre;
+        $campos['cteNOMBRELARGO'] = $nombre;
+        if (trim((string) ($receptor['cp'] ?? '')) !== '') {
+            $campos['cteCODIGOPOSTAL'] = $receptor['cp'];
+        }
+        if (trim((string) ($receptor['regimen'] ?? '')) !== '') {
+            $campos['cteREGIMENFISCAL'] = $receptor['regimen'];
+        }
+        $perfil['campos'] = $campos;
+
+        $this->resumen['perfil'] = array_merge((array) ($this->resumen['perfil'] ?? []), [
+            'razon_social' => $nombre,
+            'rfc'          => $rfc,
+            'origen'       => 'XML de la factura (Receptor)',
+        ]);
+
+        Log::info('[REP] Intshipperts: cliente tomado del Receptor del XML', [
+            'empresa_id' => $perfil['empresa_id'] ?? null,
+            'rfc'        => $rfc,
+            'nombre'     => $nombre,
+            'cp'         => $receptor['cp'] ?? '',
+            'regimen'    => $receptor['regimen'] ?? '',
+        ]);
+
+        return $perfil;
     }
 
     // =====================================================================
@@ -934,6 +1011,28 @@ class GeneradorTxtRep
         $soloFactura = $this->empresaEmisora((string) $ingreso->sucursal_origen) === 'INTSHIPPERTS';
 
         $filas = DB::table('ingreso_operacion')->where('ingreso_id', $ingreso->id)->get();
+
+        // Complemento por operación (anticipos grandes de Manzanillo):
+        //  - los renglones que ya tienen complemento nunca se vuelven a saldar
+        //  - si hay renglones marcados "Enviar a complemento", el REP lleva solo esos
+        $this->filasIncluidas = [];
+        $this->porOperacion = false;
+
+        $yaEnviadas = $filas->filter(function ($f) {
+            return !empty($f->complemento_pago_id);
+        });
+        $marcadas = $filas->filter(function ($f) {
+            return empty($f->complemento_pago_id) && !empty($f->enviar_complemento);
+        });
+
+        if ($marcadas->isNotEmpty()) {
+            $this->porOperacion = true;
+            $filas = $marcadas->values();
+        } elseif ($yaEnviadas->isNotEmpty()) {
+            $this->errores['enviar_complemento'] = 'Este ingreso ya tiene complementos por operación. Marca en el desglose las operaciones a enviar ("Enviar a complemento") y guarda antes de generar el REP.';
+            return [];
+        }
+
         foreach ($filas as $fila) {
             // Primero el folio de la factura guardado en la operación (en Transportactics / Intshipperts
             // la referencia es el pedimento). Un número de 7 dígitos es un pedimento, no un folio.
@@ -947,6 +1046,7 @@ class GeneradorTxtRep
                 continue;
             }
             $porFolio[$folio] = round(($porFolio[$folio] ?? 0) + $importe, 2);
+            $this->filasIncluidas[] = (int) $fila->id;
 
             if (!empty($fila->operacion_id)) {
                 $operacionesPorFolio[$folio][] = [
@@ -954,6 +1054,11 @@ class GeneradorTxtRep
                     'type' => (string) $fila->operacion_type,
                 ];
             }
+        }
+
+        if (empty($porFolio) && $this->porOperacion) {
+            $this->errores['enviar_complemento'] = 'Las operaciones marcadas para complemento no tienen folio de factura u honorarios.';
+            return [];
         }
 
         if (empty($porFolio)) {
@@ -1459,6 +1564,17 @@ class GeneradorTxtRep
     public function resumen(): array
     {
         return $this->resumen;
+    }
+
+    public function filasIncluidas(): array
+    {
+        return array_values(array_unique($this->filasIncluidas));
+    }
+
+    /** true si el último REP se armó solo con las operaciones marcadas "Enviar a complemento" */
+    public function esPorOperacion(): bool
+    {
+        return $this->porOperacion;
     }
 
     /** 1 = Pesos, 2 = Dólares según la cuenta receptora */
