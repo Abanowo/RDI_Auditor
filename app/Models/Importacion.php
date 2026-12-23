@@ -999,14 +999,20 @@ class Importacion extends Model
             $maniobrasFactura = ['es_base' => false, 'renglones' => []];
 
             foreach ($partidas as $partida) {
-                $clave = $partida['concepto'];
+                $clave      = $partida['concepto'];
+                $claveSuma  = $clave;   // almacenaje se suma por tramo de días
 
                 if ($partida['tipo'] === 'fijo') {
                     $nombreConcepto = self::CONCEPTOS_FIJOS_TERMINAL[$clave][0];
                 } else {
                     $nombreConcepto = self::CONCEPTOS_COMPLEMENTARIOS[$clave]
                         ?? $this->nombreConceptoNuevo($partida['renglon']);
-                    $nombres[$clave] = $nombres[$clave] ?? $nombreConcepto;
+
+                    if ($clave === 'almacenaje' && $partida['monto'] !== null) {
+                        [$claveSuma, $nombreConcepto] = $this->tramoAlmacenaje($partida['renglon']);
+                    }
+
+                    $nombres[$claveSuma] = $nombres[$claveSuma] ?? $nombreConcepto;
                 }
 
                 $registro = $base + [
@@ -1060,7 +1066,7 @@ class Importacion extends Model
                         }
                     }
                 } else {
-                    $sumas[$clave] = ($sumas[$clave] ?? 0) + $montoFinal;
+                    $sumas[$claveSuma] = ($sumas[$claveSuma] ?? 0) + $montoFinal;
                 }
 
                 $detalle[] = $registro + [
@@ -1080,8 +1086,20 @@ class Importacion extends Model
 
         // Complementarios: primero los nuevos (en el orden en que aparecieron), después los conocidos en su orden
         $conceptos = [];
-        $nuevos    = array_values(array_filter(array_keys($sumas), fn ($c) => ! isset(self::CONCEPTOS_COMPLEMENTARIOS[$c])));
-        $orden     = array_merge($nuevos, array_keys(self::CONCEPTOS_COMPLEMENTARIOS));
+        $esTramo   = fn ($c) => Str::startsWith($c, 'almacenaje:');
+        $nuevos    = array_values(array_filter(array_keys($sumas), fn ($c) => ! isset(self::CONCEPTOS_COMPLEMENTARIOS[$c]) && ! $esTramo($c)));
+
+        // Tramos de almacenaje: primero el normal y luego el reingreso, cada uno del tramo menor al mayor
+        $tramos = array_values(array_filter(array_keys($sumas), $esTramo));
+        sort($tramos);
+
+        $orden = [];
+        foreach (array_merge($nuevos, array_keys(self::CONCEPTOS_COMPLEMENTARIOS)) as $c) {
+            $orden[] = $c;
+            if ($c === 'almacenaje') {
+                array_push($orden, ...$tramos);
+            }
+        }
         foreach (array_unique($orden) as $clave) {
             if (isset($sumas[$clave]) && round($sumas[$clave], 2) != 0.0) {
                 $conceptos[] = ['descripcion' => $nombres[$clave], 'monto' => round($sumas[$clave], 2)];
@@ -1157,6 +1175,31 @@ class Importacion extends Model
         }
 
         return false;
+    }
+
+    /**
+     * Tramo de días de un renglón de almacenaje: [clave de suma, nombre a mostrar].
+     *  "Almacenaje, lleno, impo, 1-3 DIA"  => ['almacenaje:0:0001', 'Almacenaje 1-3 dias']
+     *  "Almacenaje, lleno, impo, 9-DIA"    => ['almacenaje:0:0009', 'Almacenaje 9 dias en adelante']
+     *  "Almacenaje reingreso, im 1-3 DIA"  => ['almacenaje:1:0001', 'Almacenaje reingreso 1-3 dias']
+     * Si el renglón no trae tramo, se suma como "Almacenaje" (o "Almacenaje reingreso").
+     */
+    protected function tramoAlmacenaje(string $descripcion): array
+    {
+        $reingreso = Str::contains($this->textoNormalizado($descripcion), 'REINGRESO');
+        $nombre    = $reingreso ? 'Almacenaje reingreso' : 'Almacenaje';
+        $prefijo   = 'almacenaje:' . ($reingreso ? '1' : '0') . ':';
+
+        if (preg_match('/(\d+)\s*-\s*(\d*)\s*D[IÍ]AS?\b/iu', $descripcion, $m)) {
+            $desde = (int) $m[1];
+            $hasta = $m[2] !== '' ? (int) $m[2] : null;
+
+            $texto = $hasta !== null ? "{$desde}-{$hasta} dias" : "{$desde} dias en adelante";
+
+            return [$prefijo . str_pad((string) $desde, 4, '0', STR_PAD_LEFT), "{$nombre} {$texto}"];
+        }
+
+        return [$prefijo . '0000', $nombre];
     }
 
     /** Clave de CONCEPTOS_MANIOBRAS_TERMINAL del renglón de maniobras. */
