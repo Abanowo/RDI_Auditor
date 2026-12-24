@@ -18,6 +18,28 @@ return [
     */
     'url_datos_empresa' => env('REP_URL_DATOS_EMPRESA', 'https://sistema.intactics.com/v3/empresas/%d/rep-compaq-momentaneo'),
 
+    'aviso_sin_timbrar' => [
+        // Segundos después de generar el TXT para revisar si ya hay XML y PDF
+        // (producción: 15 minutos; local: 30 segundos para pruebas)
+        'segundos' => env('APP_ENV') === 'production' ? 900 : 30,
+
+        // Ruta de php.exe para lanzar la revisión en segundo plano
+        'php'      => 'C:\\xampp\\php\\php.exe',
+
+        'correos'  => env('APP_ENV') === 'production'
+            ? [
+                'carlos.perez@intactics.com',
+                'jose.sibrian@intactics.com',
+                'fernando.romero@intactics.com',
+                'sayda.leyva@intactics.com',
+                'sonia.gomez@intactics.com',
+            ]
+            : [
+                'carlos.perez@intactics.com',
+            ],
+    ],
+
+
     /*
     | Concepto del REP en CONTPAQi ([encDOCUMENTO]) por sucursal de InTactics:
     | "Pago del Cliente SOL 4.0 <sucursal>". La llave es la abreviatura de la sucursal.

@@ -309,8 +309,9 @@
 
                     <td v-for="concepto in conceptos" :key="'td-' + fila._uid + '-' + concepto.key" class="px-3 py-3">
                         <input type="number" step="0.01" v-model.number="fila[concepto.key]"
-                          :disabled="bloqueado || filaBloqueada(fila) || esFacturaBloqueada(concepto.key) || (concepto.key === 'maniobras' && tieneDetalle(fila)) || (esFilaBolsa(fila) && concepto.key === 'anticipo')"
-                          :title="esFacturaBloqueada(concepto.key) ? 'Complemento timbrado: no se puede modificar' : (esFilaBolsa(fila) && concepto.key === 'anticipo' ? 'Se calcula: depósito menos lo desglosado en las demás operaciones' : (concepto.key === 'maniobras' && tieneDetalle(fila) ? 'Suma de sus conceptos. Edítalos en Pagos a proveedores.' : ''))"
+                          :disabled="bloqueado || filaBloqueada(fila) || esFacturaBloqueada(concepto.key) || (esFilaBolsa(fila) && concepto.key === 'anticipo')"
+                          :title="esFacturaBloqueada(concepto.key) ? 'Complemento timbrado: no se puede modificar' : (esFilaBolsa(fila) && concepto.key === 'anticipo' ? 'Se calcula: depósito menos lo desglosado en las demás operaciones' : (concepto.key === 'maniobras' && tieneDetalle(fila) ? 'Suma de sus conceptos; si la cambias se ajusta el último concepto de Pagos a proveedores' : ''))"
+                          @input="concepto.key === 'maniobras' && ajustarDetalleManiobras(fila)"
                           class="w-full px-3 py-2 border rounded-md text-right font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-600"
                           :class="aNumero(fila[concepto.key]) !== 0 ? 'border-green-300 bg-green-50 text-green-800' : 'border-gray-300'">
                         <p v-if="concepto.key === 'maniobras' && tieneDetalle(fila)"
@@ -1744,6 +1745,22 @@ export default {
       }
     },
 
+    // Se editó el total de maniobras: el detalle (Pagos a proveedores) se ajusta para seguir sumando lo mismo.
+    // Con un concepto, toma el monto completo; con varios, la diferencia va al último.
+    ajustarDetalleManiobras(fila) {
+      if (!this.tieneDetalle(fila)) {
+        return;
+      }
+      const total = this.redondear(this.aNumero(fila.maniobras));
+      const lineas = fila.detalle_maniobras;
+      if (lineas.length === 1) {
+        lineas[0].monto = total;
+        return;
+      }
+      const otras = lineas.slice(0, -1).reduce((acc, l) => acc + this.aNumero(l.monto), 0);
+      lineas[lineas.length - 1].monto = this.redondear(total - otras);
+    },
+
     agregarLineaManiobra(fila) {
       // Si aún no hay detalle, la maniobra actual se vuelve la primera línea
       if (!this.tieneDetalle(fila) && (this.aNumero(fila.maniobras) !== 0 || fila.proveedor_maniobras)) {
@@ -1800,6 +1817,10 @@ export default {
     },
 
     async guardar() {
+      if (!this.encabezado.banco_receptor) {
+        Swal.fire('Falta información', 'Selecciona el banco receptor del ingreso.', 'warning');
+        return;
+      }
       const datos = this.serializar();
 
       if (datos.some(f => f.referencia === '')) {

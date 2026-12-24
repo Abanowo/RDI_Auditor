@@ -9,6 +9,7 @@ use App\Models\Sucursales;
 use App\Models\SaldoFavor;
 use App\Models\ComplementoPago;
 use App\Models\User;
+use App\Jobs\VerificarTimbradoRep;
 use App\Mail\NotificacionSaldoFavorMail;
 use App\Mail\NotificacionSaldoContraMail;
 use App\Mail\ComplementoPagoMail;
@@ -4226,8 +4227,8 @@ class IngresoConciliadoController extends Controller
                 if (!empty($encabezado['fecha'])) {
                     $ingreso->fecha = \Carbon\Carbon::parse($encabezado['fecha'])->toDateString();
                 }
-                if (array_key_exists('banco_receptor', $encabezado)) {
-                    $ingreso->banco_receptor = $encabezado['banco_receptor'] ?: null;
+                if (!empty($encabezado['banco_receptor'])) {
+                    $ingreso->banco_receptor = $encabezado['banco_receptor'];
                 }
                 if (isset($encabezado['monto_deposito']) && $encabezado['monto_deposito'] !== '') {
                     $ingreso->monto_deposito = round($convertir($encabezado['monto_deposito']), 2);
@@ -5238,6 +5239,8 @@ class IngresoConciliadoController extends Controller
             return response()->json(['error' => 'Se generó el TXT pero no se pudo registrar el complemento: ' . $e->getMessage()], 500);
         }
 
+        $this->lanzarVerificacionTimbrado((int) $complementoId);
+
         // Confirmación de lo que quedó guardado
         $guardado = DB::table('complemento_pago')->where('id', $complementoId)->first(['ruta_txt', 'nombre_txt']);
 
@@ -5273,6 +5276,66 @@ class IngresoConciliadoController extends Controller
             'filas_enviadas' => $porOperacion ? count($filasIncluidas) : null,
             'advertencias'   => $generador->advertencias(),
         ]);
+    }
+
+    /**
+     * Lanza en segundo plano "php artisan rep:verificar-timbrado {id}" para que, N segundos después de
+     * generar el TXT, se revise si el REP ya tiene XML y PDF. No espera a que termine: la respuesta
+     * al navegador sale de inmediato. No usa la tabla jobs ni el programador de tareas.
+     */
+    private function lanzarVerificacionTimbrado(int $complementoId): void
+    {
+        try {
+            $php = $this->rutaPhpCli();
+            $artisan = base_path('artisan');
+            $log = storage_path('logs/aviso_rep.log');
+
+            if (DIRECTORY_SEPARATOR === '\\') {
+                // Windows: "start /B" deja el proceso corriendo aunque termine la petición
+                $comando = 'start "" /B ' . escapeshellarg($php) . ' ' . escapeshellarg($artisan)
+                    . ' rep:verificar-timbrado ' . $complementoId
+                    . ' >> ' . escapeshellarg($log) . ' 2>&1';
+                pclose(popen('cmd /C "' . $comando . '"', 'r'));
+            } else {
+                $comando = 'nohup ' . escapeshellarg($php) . ' ' . escapeshellarg($artisan)
+                    . ' rep:verificar-timbrado ' . $complementoId
+                    . ' >> ' . escapeshellarg($log) . ' 2>&1 &';
+                exec($comando);
+            }
+
+            Log::info('[REP AVISO] Revisión lanzada', ['complemento_id' => $complementoId, 'php' => $php]);
+        } catch (\Throwable $e) {
+            // El TXT ya se guardó; si no se pudo lanzar la revisión solo se registra
+            Log::warning('[REP AVISO] No se pudo lanzar la revisión del timbrado', [
+                'complemento_id' => $complementoId,
+                'error'          => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Ejecutable de PHP para línea de comandos. Con "php artisan serve" es PHP_BINARY;
+     * con Apache (XAMPP) PHP_BINARY puede ser httpd.exe, así que se usa el de config/rep.php o el de XAMPP.
+     */
+    private function rutaPhpCli(): string
+    {
+        $configurado = (string) config('rep.aviso_sin_timbrar.php', '');
+        if ($configurado !== '' && is_file($configurado)) {
+            return $configurado;
+        }
+
+        $binario = (string) PHP_BINARY;
+        if ($binario !== '' && preg_match('/php(\d+(\.\d+)*)?(\.exe)?$/i', basename($binario))) {
+            return $binario;
+        }
+
+        foreach (['C:\\xampp\\php\\php.exe', '/usr/bin/php', '/usr/local/bin/php'] as $ruta) {
+            if (is_file($ruta)) {
+                return $ruta;
+            }
+        }
+
+        return 'php';
     }
 
     public function generarComplemento(Request $request)
