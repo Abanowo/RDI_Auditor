@@ -193,7 +193,7 @@ export default {
       return ["ZLO", "VRZ", "ENS", "ALT"].includes(this.selectedSucursal);
     },
     hojaGpcMaritimo() {
-      return { ZLO: "ZLO", VRZ: "VERACRUZ", ENS: "ENSENADA", ALT: "ALTAMIRA" }[this.selectedSucursal] || "";
+      return { ZLO: "ZLO", VRZ: "VRZ", ENS: "ENS", ALT: "ALT" }[this.selectedSucursal] || "";
     },
 
     isFormValid() {

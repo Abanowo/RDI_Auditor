@@ -140,6 +140,14 @@ class ProcesarAuditoriaCompleta extends Command
                     throw $status['message'];
                 }
 
+                // 13.3 MUESTRAS (apartado FACTURA MUESTRA del expediente) A GPC
+                gc_collect_cycles();
+                $this->info("Enviando Muestras a GPC...");
+                $status = $controller->enviarAGPCMuestras($tarea->id);
+                if ($status['code'] > 0) {
+                    throw $status['message'];
+                }
+
                 // 14. ALMACÉN (EXTERNO ALMAN) A GPC
                 gc_collect_cycles();
                 $this->info("Enviando Almacén (ALMAN) a GPC...");

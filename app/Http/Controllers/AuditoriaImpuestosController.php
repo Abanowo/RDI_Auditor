@@ -65,9 +65,9 @@ class AuditoriaImpuestosController extends Controller
      */
     const SUCURSALES_GPC_MARITIMO = [
         'ZLO' => ['id' => 5,  'patente' => '3711', 'hoja' => 'ZLO',      'nombre' => 'Manzanillo'],
-        'VRZ' => ['id' => 12, 'patente' => '3329', 'hoja' => 'VERACRUZ', 'nombre' => 'Veracruz'],
-        'ENS' => ['id' => 13, 'patente' => '1335', 'hoja' => 'ENSENADA', 'nombre' => 'Ensenada'],
-        'ALT' => ['id' => 14, 'patente' => '1918', 'hoja' => 'ALTAMIRA', 'nombre' => 'Altamira'],
+        'VRZ' => ['id' => 12, 'patente' => '3329', 'hoja' => 'VRZ', 'nombre' => 'Veracruz'],
+        'ENS' => ['id' => 13, 'patente' => '1335', 'hoja' => 'ENS', 'nombre' => 'Ensenada'],
+        'ALT' => ['id' => 14, 'patente' => '1918', 'hoja' => 'ALT', 'nombre' => 'Altamira'],
     ];
 
     /** ¿El código de sucursal (ZLO, VRZ, ENS, ALT) pertenece al GPC Marítimo? */
@@ -86,7 +86,7 @@ class AuditoriaImpuestosController extends Controller
         return $this->esSucursalMaritima($codigo) ? $codigo : 'ZLO';
     }
 
-    /** Hoja del GPC Marítimo donde se escribe la tarea (ZLO, VERACRUZ, ENSENADA, ALTAMIRA) */
+    /** Hoja del GPC Marítimo donde se escribe la tarea (ZLO, VRZ, ENS, ALT) */
     private function hojaGpcDeTarea($tarea): string
     {
         return self::SUCURSALES_GPC_MARITIMO[$this->codigoMaritimoDeTarea($tarea)]['hoja'];
@@ -1644,8 +1644,19 @@ class AuditoriaImpuestosController extends Controller
                 'ENS' => [13, self::SUCURSALES_GPC_MARITIMO['ENS']['patente']], //ENSENADA, GPC MARÍTIMO
                 'ALT' => [14, self::SUCURSALES_GPC_MARITIMO['ALT']['patente']], //ALTAMIRA, GPC MARÍTIMO
             ];
+            if (!isset($sucursalesDiccionario[$sucursal])) {
+                Log::error("Tarea #{$tarea->id}: la sucursal '{$sucursal}' no está en el diccionario de sucursales (NOG, TIJ, NL, MXL, ZLO, REY, VRZ, ENS, ALT).");
+                return ['code' => 1, 'message' => new \Exception("La sucursal '{$sucursal}' de la tarea no está configurada.")];
+            }
+
             $patenteSucursal = $sucursalesDiccionario[$sucursal][1];
             $numeroSucursal = $sucursalesDiccionario[$sucursal][0];
+
+            Log::info("Tarea #{$tarea->id}: se buscan los pedimentos con sucursal '{$sucursal}' => patente {$patenteSucursal}, número de sucursal {$numeroSucursal}"
+                . " | banco: " . ($tarea->banco ?? 'N/A')
+                . " | periodo de operaciones: " . \Carbon\Carbon::parse($fecha_inicio)->subDays(30)->format('Y-m-d') . " a " . \Carbon\Carbon::parse($fecha_fin)->format('Y-m-d')
+                . " | pedimentos del estado de cuenta: " . count($pedimentos));
+
             // 1. Obtenemos los números de pedimento de nuestro índice
             $numerosDePedimento = $pedimentos;
 
@@ -1765,6 +1776,9 @@ class AuditoriaImpuestosController extends Controller
                         }
                     }
                 }
+
+                // Motivo de cada descarte en el log: con qué patente, sucursal y fecha está en la BD
+                $this->registrarMotivoDescarte($keysPorEncontrar, $patenteSucursal, $numeroSucursal, $sucursal, $fecha_inicio, $fecha_fin);
 
                 // Guardamos en la BD para el reporte de Pendientes
                 $tarea->update([
@@ -3901,6 +3915,160 @@ class AuditoriaImpuestosController extends Controller
     }
  
     /**
+     * Envía a Google Sheets (GPC Marítimo) las facturas de MUESTRAS del expediente
+     * (apartado "FACTURA MUESTRA" del endpoint). Una fila por factura distinta:
+     * "Muestras", "Muestras 2"... Las notas de crédito van en negativo y en rojo.
+     */
+    public function enviarAGPCMuestras($tareaId)
+    {
+        gc_collect_cycles();
+        $tarea = ($tareaId instanceof AuditoriaTareas) ? $tareaId : AuditoriaTareas::find($tareaId);
+
+        if (!$tarea || ($tarea->exists && $tarea->status !== 'procesando')) {
+            return ['code' => 1, 'message' => new \Exception("Tarea no válida.")];
+        }
+
+        if (!$this->esTareaGpcMaritimo($tarea)) {
+            return ['code' => 0, 'message' => 'Omitido (Muestras solo aplica al GPC Marítimo)'];
+        }
+
+        Log::info("Tarea #{$tarea->id}: Iniciando envío de Muestras a GPC (hoja " . $this->hojaGpcDeTarea($tarea) . ")...");
+
+        try {
+            $rutaMapeo = $tarea->mapeo_completo_facturas;
+            if (!$rutaMapeo || !Storage::exists($rutaMapeo)) {
+                return ['code' => 1, 'message' => new \Exception("No se encontró el archivo de mapeo universal.")];
+            }
+
+            $mapeadoFacturas = (array) json_decode(Storage::get($rutaMapeo), true);
+            $mapaPedimentoAId = $mapeadoFacturas['pedimentos_totales'] ?? [];
+            $indicesOperaciones = ($mapeadoFacturas['indices_importacion'] ?? []) + ($mapeadoFacturas['indices_exportacion'] ?? []);
+
+            // Tipos de cambio por pedimento (desde la SC) para facturas en USD
+            $indiceTiposCambio = [];
+            foreach (($mapeadoFacturas['auditorias_sc'] ?? []) as $auditoria) {
+                $desglose = is_array($auditoria['desglose_conceptos'])
+                    ? $auditoria['desglose_conceptos']
+                    : json_decode($auditoria['desglose_conceptos'], true);
+                $indiceTiposCambio[$auditoria['pedimento_id']] = (float) ($desglose['tipo_cambio'] ?? 1.0);
+            }
+
+            // Solo el apartado FACTURA MUESTRA (tipo 'muestras'); el comprobante de pago va aparte
+            $indiceMuestras = [];
+            foreach ($indicesOperaciones as $pedimento => $datos) {
+                if (isset($datos['error'])) {
+                    continue;
+                }
+                foreach (($datos['facturas'] ?? []) as $llaveGrupo => $factura) {
+                    if (strtolower($factura['tipo_documento'] ?? '') !== 'muestras') {
+                        continue;
+                    }
+                    if (empty($factura['ruta_xml']) && empty($factura['ruta_pdf'])) {
+                        continue;
+                    }
+                    $indiceMuestras[$pedimento][] = [
+                        'folio'    => $factura['folio'] ?? $llaveGrupo,
+                        'ruta_xml' => $factura['ruta_xml'] ?? null,
+                        'ruta_pdf' => $factura['ruta_pdf'] ?? null,
+                    ];
+                }
+            }
+            Log::info("Muestras: pedimentos con facturas de muestras en el expediente: " . count($indiceMuestras));
+
+            $muestrasParaSheets = [];
+
+            foreach ($mapaPedimentoAId as $pedimentoLimpio => $datosId) {
+                $pedimentoSucio = trim($datosId['num_pedimiento'] ?? '');
+                $listaFacturas = $indiceMuestras[$pedimentoSucio] ?? $indiceMuestras[$pedimentoLimpio] ?? [];
+
+                if (empty($listaFacturas)) {
+                    continue;
+                }
+
+                // XML primero: trae monto, moneda, fecha y emisor oficiales
+                usort($listaFacturas, function ($a, $b) {
+                    return (!empty($b['ruta_xml']) ? 1 : 0) - (!empty($a['ruta_xml']) ? 1 : 0);
+                });
+
+                $opId = $datosId['id_operacion'] ?? null;
+                $tipoOp = (($datosId['tipo'] ?? '') === 'Importacion') ? Importacion::class : Exportacion::class;
+
+                $queryOp = null;
+                try {
+                    if ($opId) {
+                        $queryOp = ($tipoOp === Importacion::class)
+                            ? Importacion::with('cliente')->find($opId)
+                            : Exportacion::with('cliente')->find($opId);
+                    }
+                } catch (\Throwable $e) {
+                    Log::error("Muestras: error consultando BD para pedimento {$pedimentoLimpio}: " . $e->getMessage());
+                }
+
+                $tipoCambio = $indiceTiposCambio[$datosId['id_pedimiento'] ?? null] ?? 1.0;
+                $facturasVistas = [];
+                $contador = 0;
+
+                foreach ($listaFacturas as $factura) {
+                    $datosFactura = $this->extraerDatosFacturaProveedorZLO($factura['ruta_xml'], $factura['ruta_pdf'], $tipoCambio);
+
+                    if ($datosFactura['monto'] <= 0) {
+                        Log::warning("Muestras: factura sin monto legible en pedimento {$pedimentoLimpio} | " . ($factura['ruta_xml'] ?? $factura['ruta_pdf']));
+                        continue;
+                    }
+
+                    // Misma factura (UUID / folio) en XML y PDF, o repetida en el expediente: una sola vez
+                    [$llave, $descripcion] = $this->llaveFactura($factura['ruta_xml'], $factura['ruta_pdf'], $datosFactura['monto'], 'Muestras|');
+                    if (isset($facturasVistas[$llave])) {
+                        Log::info("Muestras: Ped {$pedimentoLimpio} | Factura repetida ({$descripcion}), se omite: " . ($factura['ruta_pdf'] ?? $factura['ruta_xml']));
+                        continue;
+                    }
+                    $facturasVistas[$llave] = true;
+
+                    $contador++;
+                    $fila = [
+                        'fecha'      => $datosFactura['fecha'],
+                        'cliente'    => $queryOp ? (optional($queryOp->cliente)->nombre ?? '') : '',
+                        'contenedor' => $queryOp ? ($queryOp->contenedor ?? '') : '',
+                        'bl'         => $queryOp ? ($queryOp->bol ?? '') : '',
+                        'pedimento'  => $pedimentoLimpio,
+                        'concepto'   => $contador === 1 ? 'Muestras' : 'Muestras ' . $contador,
+                        'monto'      => (float) round($datosFactura['monto'], 2),
+                        'moneda'     => $datosFactura['moneda'],
+                        'naviera'    => $datosFactura['proveedor'] ?: '',
+                    ];
+
+                    // Nota de crédito (UsoCFDI G02): monto en negativo y en rojo
+                    $muestrasParaSheets[] = $this->ajustarNotaCredito($fila, $factura['ruta_xml'], (string) $pedimentoLimpio);
+                }
+            }
+
+            if (empty($muestrasParaSheets)) {
+                Log::info("Muestras: no se encontraron facturas con monto para enviar.");
+                return ['code' => 0, 'message' => 'completado'];
+            }
+
+            Log::info("Muestras: registros listos para enviar a GPC: " . count($muestrasParaSheets));
+            $paquetes = array_chunk($muestrasParaSheets, 50);
+
+            foreach ($paquetes as $idx => $paquete) {
+                $esUltimo = ($idx === count($paquetes) - 1);
+                try {
+                    $this->enviarDatosAGoogleSheets($paquete, $this->hojaGpcDeTarea($tarea), $this->codigoMaritimoDeTarea($tarea), $esUltimo);
+                    sleep(2);
+                } catch (\Throwable $e) {
+                    Log::error("Error enviando Muestras a Sheets (Paquete " . ($idx + 1) . "): " . $e->getMessage());
+                }
+            }
+
+            Log::info("¡Envío de Muestras completado!");
+            return ['code' => 0, 'message' => 'completado'];
+        } catch (\Throwable $e) {
+            Log::error("Error General en Muestras: " . $e->getMessage() . " en la línea " . $e->getLine());
+            return ['code' => 1, 'message' => $e];
+        }
+    }
+
+    /**
      * Envía a Google Sheets (hoja ZLO) las facturas de Logipuerto por pedimento.
      * Concepto en el Sheet: "Logipuerto" (y "Logipuerto 2", "Logipuerto 3"... si hay varias facturas distintas).
      */
@@ -4278,11 +4446,8 @@ class AuditoriaImpuestosController extends Controller
  
                     $indexActual = count($filasTemp);
  
-                    if ($indexActual === 0 || $indexActual === 1) {
-                        $conceptoNombre = 'Almacen';
-                    } else {
-                        $conceptoNombre = 'Almacen ' . ($indexActual + 1);
-                    }
+                    // Almacenaje de la terminal: va en el renglón "Almacenaje" (el de "Almacen" es de ALMAN)
+                    $conceptoNombre = ($indexActual === 0) ? 'Almacenaje' : 'Almacenaje ' . ($indexActual + 1);
  
                     $filasTemp[] = [
                         'fecha'      => $info['fecha'] ?: now()->format('Y-m-d'),
@@ -4300,7 +4465,7 @@ class AuditoriaImpuestosController extends Controller
                     $filasTemp[] = $this->ajustarNotaCredito(array_pop($filasTemp), $rutaXml, (string) $pedimentoLimpio);
                 }
 
-                // Las facturas se consolidan en un solo "Almacen";
+                // Las facturas se consolidan en un solo "Almacenaje";
                 // las notas de crédito van en su propio renglón (en rojo)
                 $filasNormales = array_values(array_filter($filasTemp, function ($f) { return empty($f['nota_credito']); }));
                 $filasNotas = array_values(array_filter($filasTemp, function ($f) { return !empty($f['nota_credito']); }));
@@ -4313,7 +4478,7 @@ class AuditoriaImpuestosController extends Controller
  
                     $filaFinal = $filasNormales[0];
                     $filaFinal['monto'] = round($sumaConsolidada, 2);
-                    $filaFinal['concepto'] = 'Almacen';
+                    $filaFinal['concepto'] = 'Almacenaje';
  
                     $almacenajeParaSheets[] = $filaFinal;
                 }
@@ -4395,7 +4560,7 @@ class AuditoriaImpuestosController extends Controller
             // ====================================================================
             // PASO A: LEER LA HOJA ZLO EN MEMORIA PARA CREAR EL MAPA MAESTRO
             // ====================================================================
-            Log::info("🔄 Leyendo pestaña ZLO para extraer emparejamientos de contenedores y pedimentos...");
+            Log::info("🔄 Leyendo pestaña " . $this->hojaGpcDeTarea($tarea) . " para extraer emparejamientos de contenedores y pedimentos...");
             $responseZLO = Http::withoutVerifying()->timeout(60)->get($csvUrlZLO);
             if (!$responseZLO->successful()) {
                 throw new \Exception("Error al leer la hoja ZLO. HTTP: " . $responseZLO->status());
@@ -4486,7 +4651,7 @@ class AuditoriaImpuestosController extends Controller
                 }
             }
             
-            Log::info("✓ Mapeo maestro ZLO finalizado. Contenedores indexados correctamente.");
+            Log::info("✓ Mapeo maestro de " . $this->hojaGpcDeTarea($tarea) . " finalizado. Contenedores indexados correctamente.");
 
             // ====================================================================
             // PASO B: LEER LA HOJA ALMAN Y PROCESAR MONTOS
@@ -5601,6 +5766,7 @@ class AuditoriaImpuestosController extends Controller
                 'Almacenaje'                 => function () use ($tareaDirecta) { return $this->enviarAGPCTotalAlmacenaje($tareaDirecta); },
                 'Logipuerto'                 => function () use ($tareaDirecta) { return $this->enviarAGPCLogipuerto($tareaDirecta); },
                 'Conceptos especiales'       => function () use ($tareaDirecta) { return $this->enviarAGPCConceptosExtraZLO($tareaDirecta); },
+                'Muestras'                   => function () use ($tareaDirecta) { return $this->enviarAGPCMuestras($tareaDirecta); },
             ];
  
             // Sin contenedores NO se llaman: sin filtro procesarían todas las operaciones
@@ -7049,6 +7215,66 @@ class AuditoriaImpuestosController extends Controller
 
 
     /**
+     * Deja en el log por qué se descartó cada pedimento: si existe en la tabla de pedimentos,
+     * con qué patente, sucursal y fecha tiene su operación, y qué esperaba la tarea.
+     */
+    private function registrarMotivoDescarte(array $pedimentos, $patenteEsperada, $sucursalEsperada, $codigoSucursal, $fecha_inicio, $fecha_fin): void
+    {
+        $fechaLimite = now()->subYear()->format('Y-m-d 00:00:00');
+        $fechaFin = $fecha_fin ? \Carbon\Carbon::parse($fecha_fin)->endOfDay() : null;
+        $fechaIni = $fecha_inicio ? \Carbon\Carbon::parse($fecha_inicio)->subDays(30)->startOfDay() : null;
+
+        foreach ($pedimentos as $pedimento) {
+            try {
+                if (!preg_match('/[4-7]\d{6}/', (string) $pedimento, $m)) {
+                    Log::warning("Descartado {$pedimento}: no tiene un número de pedimento de 7 dígitos.");
+                    continue;
+                }
+                $digitos = $m[0];
+
+                $registros = Pedimento::with(['importacion', 'exportacion'])
+                    ->where('num_pedimiento', 'LIKE', "%{$digitos}%")
+                    ->get();
+
+                if ($registros->isEmpty()) {
+                    Log::warning("Descartado {$pedimento}: no existe en la tabla de pedimentos.");
+                    continue;
+                }
+
+                foreach ($registros as $registro) {
+                    $motivos = [];
+                    if ($registro->created_at && $registro->created_at->lt($fechaLimite)) {
+                        $motivos[] = "el pedimento se registró hace más de un año ({$registro->created_at->format('Y-m-d')})";
+                    }
+
+                    $operaciones = collect([
+                        ['Importación', $registro->importacion],
+                        ['Exportación', $registro->exportacion],
+                    ])->filter(function ($o) { return $o[1]; });
+
+                    if ($operaciones->isEmpty()) {
+                        $motivos[] = 'no tiene operación de importación ni de exportación';
+                    }
+
+                    foreach ($operaciones as [$tipo, $op]) {
+                        if ((string) $op->patente !== (string) $patenteEsperada || (string) $op->sucursal !== (string) $sucursalEsperada) {
+                            $motivos[] = "{$tipo} con patente {$op->patente} y sucursal {$op->sucursal}; la tarea ({$codigoSucursal}) espera patente {$patenteEsperada} y sucursal {$sucursalEsperada}";
+                        }
+                        if ($fechaIni && $fechaFin && $op->created_at && ($op->created_at->lt($fechaIni) || $op->created_at->gt($fechaFin))) {
+                            $motivos[] = "{$tipo} creada el {$op->created_at->format('Y-m-d H:i')}, fuera del periodo {$fechaIni->format('Y-m-d')} a {$fechaFin->format('Y-m-d')}";
+                        }
+                    }
+
+                    Log::warning("Descartado {$pedimento} (BD: '{$registro->num_pedimiento}', id {$registro->id_pedimiento}): "
+                        . ($motivos ? implode(' | ', $motivos) : 'cumple patente, sucursal y fechas; revisar el texto del num_pedimiento'));
+                }
+            } catch (\Throwable $e) {
+                Log::warning("Descartado {$pedimento}: no se pudo revisar el motivo ({$e->getMessage()}).");
+            }
+        }
+    }
+
+    /**
      * Construye un mapa [num_pedimento_limpio => id_pedimiento] buscando coincidencias
      * parciales en la base de datos para manejar datos "sucios".
      * UTILIZADO EN [mapearFacturasYFacturasSCEnAuditorias()] y [importarImpuestosEnAuditorias()]
@@ -7074,6 +7300,12 @@ class AuditoriaImpuestosController extends Controller
         // Calculamos la fecha límite (1 año hacia atrás desde el momento en que corre el código)
         // Ejemplo: Si hoy es 18/06/2026, esto será '2025-06-18 00:00:00'
         $fechaLimite = now()->subYear()->format('Y-m-d 00:00:00');
+
+        // El fin del periodo incluye TODO ese día: con solo la fecha ('2026-12-17'),
+        // una operación creada ese día a las 10:00 quedaba fuera del rango.
+        if ($fecha_fin) {
+            $fecha_fin = \Carbon\Carbon::parse($fecha_fin)->endOfDay()->format('Y-m-d H:i:s');
+        }
 
         // EL FIX MAESTRO: Filtramos desde SQL para la Sucursal, Patente y máximo 1 año de antigüedad
         $posiblesCoincidencias = Pedimento::query()
