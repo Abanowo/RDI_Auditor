@@ -35,7 +35,15 @@ class IngresoConciliadoController extends Controller
     {
         $clientes = Empresas::select('id', 'nombre')->orderBy('nombre', 'asc')->get();
 
+        // Sucursales marítimas: solo importación (se listan sin IMPO / EXPO, igual que Manzanillo)
+        $maritimas = ['MANZANILLO', 'ALTAMIRA', 'VERACRUZ', 'ENSENADA'];
+
         $sucursalesDb = Sucursales::whereIn('id', [1, 2, 3, 4, 5, 11, 12])
+            ->orWhere(function ($q) {
+                $q->where('nombre', 'like', '%ALTAMIRA%')
+                  ->orWhere('nombre', 'like', '%VERACRUZ%')
+                  ->orWhere('nombre', 'like', '%ENSENADA%');
+            })
             ->orderBy('id', 'asc')
             ->get();
 
@@ -43,17 +51,34 @@ class IngresoConciliadoController extends Controller
         $sucursalesBase = [];
 
         foreach ($sucursalesDb as $sucursal) {
-            $nombreRaw = $sucursal->nombre;
-            $sucursalesBase[] = mb_convert_case(strtolower($nombreRaw), MB_CASE_TITLE, "UTF-8");
+            $nombreRaw = trim((string) $sucursal->nombre);
+            $nombreBase = strtoupper($nombreRaw);
 
-            if (str_contains(strtoupper($nombreRaw), 'MANZANILLO')) {
-                $sucursales[] = 'MANZANILLO';
+            $maritima = collect($maritimas)->first(function ($m) use ($nombreBase) {
+                return str_contains($nombreBase, $m);
+            });
+
+            if ($maritima) {
+                $sucursales[] = $maritima;
+                $sucursalesBase[] = mb_convert_case(strtolower($maritima), MB_CASE_TITLE, 'UTF-8');
                 continue;
             }
-            $nombreBase = strtoupper($nombreRaw);
+
+            $sucursalesBase[] = mb_convert_case(strtolower($nombreRaw), MB_CASE_TITLE, 'UTF-8');
             $sucursales[] = $nombreBase . ' IMPO';
             $sucursales[] = $nombreBase . ' EXPO';
         }
+
+        // Si alguna marítima no está en la tabla de sucursales, se agrega igual
+        foreach ($maritimas as $maritima) {
+            if (!in_array($maritima, $sucursales, true)) {
+                $sucursales[] = $maritima;
+                $sucursalesBase[] = mb_convert_case(strtolower($maritima), MB_CASE_TITLE, 'UTF-8');
+            }
+        }
+
+        $sucursales = array_values(array_unique($sucursales));
+        $sucursalesBase = array_values(array_unique($sucursalesBase));
 
         $bancos = [
             'BBVA REC NOG 2749',
@@ -66,7 +91,7 @@ class IngresoConciliadoController extends Controller
             'Santander Rec Nog 1306',
             'Santander Rec Zlo ',
             'Santander Rec Ver',
-            'Santander DLLS 2628',
+            'Santander DLLS Nog 2628',
             'Santander Dlls ZLO 6205',
             'BBVA Rec Transpo 1903',
             'BBVA Rec Intshipperts 1586',
@@ -87,11 +112,11 @@ class IngresoConciliadoController extends Controller
             ->toArray();
 
         return response()->json([
-            'clientes'       => $clientes,
-            'sucursales'     => $sucursales,
-            'sucursalesBase' => $sucursalesBase,
-            'bancos'         => $bancos,
-            'foliosFactura' => $foliosFactura,
+            'clientes'          => $clientes,
+            'sucursales'        => $sucursales,
+            'sucursalesBase'    => $sucursalesBase,
+            'bancos'            => $bancos,
+            'foliosFactura'     => $foliosFactura,
             'foliosComplemento' => $foliosComplemento
         ]);
     }
@@ -4138,7 +4163,9 @@ class IngresoConciliadoController extends Controller
             'filas.*.operacion_id'        => 'nullable|integer',
             'filas.*.operacion_type'      => 'nullable|string|max:255',
             'filas.*.folio_factura'       => 'nullable|string|max:50',
+            // Datos del ingreso (antes en ModalEditarIngreso)
             'encabezado'                      => 'nullable|array',
+            'encabezado.sucursal_origen'      => 'nullable|string|max:100',
             'encabezado.fecha'                => 'nullable|date',
             'encabezado.banco_receptor'       => 'nullable|string|max:255',
             'encabezado.monto_deposito'       => 'nullable|numeric',
@@ -4224,11 +4251,21 @@ class IngresoConciliadoController extends Controller
             $depositoAnterior = round((float) $ingreso->monto_deposito, 2);
             $encabezado = (array) $request->input('encabezado', []);
             if (!empty($encabezado)) {
+                // Sucursal y tipo de operación ("NOGALES IMPO", "MANZANILLO"...). Con complemento timbrado no se cambia:
+                // la serie y el concepto del REP dependen de la sucursal.
+                $sucursalNueva = strtoupper(trim((string) ($encabezado['sucursal_origen'] ?? '')));
+                if ($sucursalNueva !== '' && $sucursalNueva !== strtoupper((string) $ingreso->sucursal_origen)) {
+                    if ($honorariosBloqueados) {
+                        DB::rollBack();
+                        return response()->json(['error' => 'El complemento de este ingreso ya está timbrado; no se puede cambiar la sucursal.'], 422);
+                    }
+                    $ingreso->sucursal_origen = $sucursalNueva;
+                }
                 if (!empty($encabezado['fecha'])) {
                     $ingreso->fecha = \Carbon\Carbon::parse($encabezado['fecha'])->toDateString();
                 }
-                if (!empty($encabezado['banco_receptor'])) {
-                    $ingreso->banco_receptor = $encabezado['banco_receptor'];
+                if (array_key_exists('banco_receptor', $encabezado)) {
+                    $ingreso->banco_receptor = $encabezado['banco_receptor'] ?: null;
                 }
                 if (isset($encabezado['monto_deposito']) && $encabezado['monto_deposito'] !== '') {
                     $ingreso->monto_deposito = round($convertir($encabezado['monto_deposito']), 2);
@@ -4413,6 +4450,49 @@ class IngresoConciliadoController extends Controller
  
             // 3. Recalcular totales del ingreso (opcional, activado por defecto)
             $filasGuardadas = DB::table('ingreso_operacion')->where('ingreso_id', $ingreso->id)->get();
+
+            // Referencia y folios del ingreso = los de su desglose.
+            // Si se registró como "ANTICIPO CLIENTE" y después se agregan pedimentos o folios, se suman a la referencia.
+            if ($filasGuardadas->count() > 0) {
+                $referenciasDesglose = $filasGuardadas
+                    ->sortBy('created_at')
+                    ->pluck('referencia')
+                    ->map(function ($r) {
+                        return trim((string) $r);
+                    })
+                    ->filter()
+                    ->unique(function ($r) {
+                        return mb_strtoupper($r);
+                    })
+                    ->values();
+
+                $foliosDesglose = $filasGuardadas
+                    ->pluck('folio_factura')
+                    ->map(function ($f) {
+                        return trim((string) $f);
+                    })
+                    ->filter()
+                    ->unique()
+                    ->values();
+
+                $cambiosReferencia = [];
+                if ($referenciasDesglose->isNotEmpty()) {
+                    $cambiosReferencia['referencia'] = $referenciasDesglose->implode(', ');
+                }
+                if ($foliosDesglose->isNotEmpty()) {
+                    $cambiosReferencia['folio_sc'] = $foliosDesglose->implode(', ');
+                }
+                if (!empty($cambiosReferencia)) {
+                    DB::table('ingresos_conciliados')->where('id', $ingreso->id)->update($cambiosReferencia);
+                    foreach ($cambiosReferencia as $columna => $valor) {
+                        $ingreso->{$columna} = $valor;
+                    }
+                    // El modelo no debe volver a guardar estos campos con su valor anterior
+                    if (method_exists($ingreso, 'syncOriginalAttributes')) {
+                        $ingreso->syncOriginalAttributes(array_keys($cambiosReferencia));
+                    }
+                }
+            }
             $totalesRecalculados = false;
  
             if ($request->boolean('recalcular_totales', true) && $filasGuardadas->count() > 0) {

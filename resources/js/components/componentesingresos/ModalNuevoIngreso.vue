@@ -51,17 +51,11 @@
             </multiselect>
           </div>
 
-          <div class="col-span-1">
+          <div class="col-span-2">
             <label class="block text-sm font-bold text-gray-500 uppercase mb-2">FECHA DE DEPÓSITO *</label>
             <VueCtkDateTimePicker v-model="form.fecha" format="YYYY-MM-DD" formatted="YYYY-MM-DD" color="#1d4ed8"
               button-color="#1d4ed8" :only-date="true" label="Seleccione la fecha" class="text-lg">
             </VueCtkDateTimePicker>
-          </div>
-
-          <div class="col-span-1">
-            <label class="block text-sm font-bold text-gray-500 uppercase mb-2">MONTO DEPÓSITO ($) *</label>
-            <input v-model="form.monto_deposito" @input="alCambiarDeposito" type="number" step="0.01" placeholder="0.00"
-              class="w-full border border-gray-300 rounded-lg px-4 text-2xl font-black text-purple-700 focus:outline-none focus:border-gray-400 h-12">
           </div>
 
           <div class="col-span-2">
@@ -117,9 +111,16 @@
         <!-- DESGLOSE POR OPERACIÓN                         -->
         <!-- ============================================== -->
         <div class="mt-6">
-          <div class="flex items-center justify-between mb-4">
-            <h4 class="text-lg font-extrabold uppercase tracking-wide" style="color: #2A3A4D;">Desglose por operación</h4>
-            <span v-if="filas.length" class="text-sm font-semibold text-gray-400">{{ filas.length }} operación(es)</span>
+          <div class="grid grid-cols-3 gap-4 items-end mb-4">
+            <div class="col-span-2 flex items-center gap-4">
+              <h4 class="text-lg font-extrabold uppercase tracking-wide" style="color: #2A3A4D;">Desglose por operación</h4>
+              <span v-if="filas.length" class="text-sm font-semibold text-gray-400">{{ filas.length }} operación(es)</span>
+            </div>
+            <div class="col-span-1">
+              <label class="block text-sm font-bold text-gray-500 uppercase mb-2">MONTO DEPÓSITO ($) *</label>
+              <input v-model="form.monto_deposito" @input="alCambiarDeposito" type="number" step="0.01" placeholder="0.00"
+                class="w-full border border-gray-300 rounded-lg px-4 text-2xl font-black text-purple-700 focus:outline-none focus:border-gray-400 h-12 bg-white">
+            </div>
           </div>
 
           <div class="grid grid-cols-3 gap-4 mb-5">
@@ -1591,6 +1592,11 @@ export default {
     async guardarIngreso() {
       if (!this.form.cliente || !this.form.monto_deposito || !this.form.fecha) {
         return Swal.fire('Atención', 'Completa la fecha, cliente y el monto de depósito.', 'warning');
+      }
+
+      // Sin banco no se puede saber a qué cuenta de CONTPAQi se recibió el pago (encBANCOALIAS del REP)
+      if (!this.form.banco_receptor) {
+        return Swal.fire('Atención', 'Selecciona el banco receptor: se necesita para el complemento de pago.', 'warning');
       }
 
       if (this.filas.length === 0) {

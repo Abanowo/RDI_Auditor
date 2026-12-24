@@ -65,19 +65,27 @@
 
           <!-- DATOS DEL INGRESO (antes en ModalEditarIngreso) -->
           <div class="mb-5 p-4 border border-gray-200 rounded-xl bg-gray-50">
-            <div class="grid grid-cols-2 xl:grid-cols-12 gap-4 items-start">
-              <div class="xl:col-span-2">
+            <div class="fila-datos-ingreso">
+              <div class="fila-datos-ingreso__sucursal">
+                <label class="campo-etiqueta">Sucursal origen</label>
+                <multiselect v-model="encabezado.sucursal_opcion" :options="sucursalesDisponibles"
+                  :show-labels="false" :allow-empty="false" :disabled="bloqueado || honorariosBloqueados"
+                  :loading="cargandoSucursales" placeholder="Seleccione..." class="multiselect-compacto"
+                  :title="honorariosBloqueados ? 'Complemento timbrado: no se puede cambiar la sucursal' : ''">
+                </multiselect>
+              </div>
+              <div class="fila-datos-ingreso__fecha">
                 <label class="campo-etiqueta">Fecha de depósito</label>
                 <input type="date" v-model="encabezado.fecha" :disabled="bloqueado" class="campo-control">
               </div>
-              <div class="xl:col-span-2">
+              <div class="fila-datos-ingreso__banco">
                 <label class="campo-etiqueta">Banco receptor</label>
                 <select v-model="encabezado.banco_receptor" :disabled="bloqueado" class="campo-control">
                   <option :value="null">Seleccione...</option>
                   <option v-for="banco in opcionesBancoFiltradas" :key="'banco-' + banco" :value="banco">{{ banco }}</option>
                 </select>
               </div>
-              <div class="col-span-2 xl:col-span-3">
+              <div class="fila-datos-ingreso__cliente">
                 <label class="campo-etiqueta">Razón social cliente</label>
                 <multiselect v-model="encabezado.cliente" :options="clientesLocales" track-by="id" label="nombre"
                   :taggable="true" :show-labels="false" :disabled="bloqueado" :allow-empty="false"
@@ -89,7 +97,7 @@
               </div>
 
               <!-- AGREGAR VARIAS REFERENCIAS A LA VEZ (cada una se vuelve un renglón) -->
-              <div class="col-span-2 xl:col-span-5">
+              <div class="fila-datos-ingreso__referencias">
                 <label class="campo-etiqueta">Agregar referencias al desglose</label>
                 <div class="fila-referencias">
                   <multiselect v-model="referenciasNuevas" :options="opcionesReferencia" :multiple="true"
@@ -135,6 +143,10 @@
                   class="w-5 h-5 rounded border-gray-300 cursor-pointer" style="color: #00C09F;">
                 <span class="text-base font-bold text-gray-700">Nota Cargo</span>
               </label>
+              <span v-if="encabezado.servicio" class="etiqueta-servicio">Servicio: {{ encabezado.servicio }}</span>
+              <span v-if="cambiaTipoDesglose" class="text-sm font-semibold text-amber-700">
+                Al guardar, el desglose de este ingreso cambiará de columnas por la nueva sucursal.
+              </span>
             </div>
           </div>
 
@@ -716,6 +728,8 @@ const ESTATUS_PAGO = [
   { value: 'PAGADO POR ANT', label: 'Pagado por ANT' }
 ];
 
+const SERVICIOS = ['TRANSPORTACTICS', 'INTSHIPPERTS'];
+
 const CAMPOS_TEXTO = PROVEEDORES.reduce((acc, p) => acc.concat([p.proveedor, p.factura, p.estatus]), []);
 
 let contadorUid = 0;
@@ -734,6 +748,11 @@ export default {
       default: () => []
     },
     opcionesCliente: {
+      type: Array,
+      default: () => []
+    },
+    // Las mismas sucursales del registro ("NOGALES IMPO", "MANZANILLO", ...)
+    opcionesSucursal: {
       type: Array,
       default: () => []
     }
@@ -767,7 +786,11 @@ export default {
       // Complemento timbrado: honorarios (o factura de flete) sin cambios
       honorariosBloqueados: false,
       // Datos del ingreso editables
+      sucursalesCargadas: [],
+      cargandoSucursales: false,
       encabezado: {
+        sucursal_opcion: null, // "NOGALES IMPO", "MANZANILLO"... (mismas opciones que el registro)
+        servicio: '',          // TRANSPORTACTICS / INTSHIPPERTS (se conserva al cambiar de sucursal)
         fecha: null,
         banco_receptor: null,
         monto_deposito: 0,
@@ -925,8 +948,36 @@ export default {
       }
       return this.ingreso ? this.ingreso.cliente_nombre : '';
     },
+    listaSucursales() {
+      const origen = (this.opcionesSucursal && this.opcionesSucursal.length) ? this.opcionesSucursal : this.sucursalesCargadas;
+      return (origen || []).map(s => String(s).toUpperCase().trim()).filter(Boolean);
+    },
+    // Mismas opciones que el registro de ingresos (sucursal + tipo de operación en un solo select)
+    sucursalesDisponibles() {
+      const lista = this.listaSucursales.slice();
+      if (this.encabezado.sucursal_opcion) {
+        lista.push(this.encabezado.sucursal_opcion);
+      }
+      return [...new Set(lista)];
+    },
+    // Sucursal como se guarda: "NOGALES IMPO", "MANZANILLO", "NOGALES TRANSPORTACTICS", "MANZANILLO INTSHIPPERTS"
+    sucursalEncabezado() {
+      const opcion = String(this.encabezado.sucursal_opcion || '').toUpperCase().trim();
+      if (!opcion) {
+        return this.ingreso ? String(this.ingreso.sucursal_origen || '') : '';
+      }
+      if (this.encabezado.servicio) {
+        return `${this.partirSucursal(opcion).base} ${this.encabezado.servicio}`;
+      }
+      return opcion;
+    },
+    // ¿La nueva sucursal usa otras columnas? (p. ej. de Nogales a Manzanillo)
+    cambiaTipoDesglose() {
+      const nueva = this.tipoDesgloseDe(this.sucursalEncabezado);
+      return !!this.ingreso && nueva !== this.tipo;
+    },
     opcionesBancoFiltradas() {
-      const sucursal = this.ingreso ? this.ingreso.sucursal_origen : '';
+      const sucursal = this.sucursalEncabezado;
       const lista = filtrarBancos(this.opcionesBanco || [], sucursal, this.tipo === 'transportactics', this.tipo === 'intshipperts');
       // El banco guardado siempre aparece aunque el filtro no lo incluya
       const actual = this.ingreso ? this.ingreso.banco_receptor : null;
@@ -971,6 +1022,7 @@ export default {
     }
   },
   watch: {
+
     opcionesCliente: {
       immediate: true,
       handler(lista) {
@@ -1006,6 +1058,7 @@ export default {
     this.overflowOriginal = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     document.addEventListener('keydown', this.onKeydown);
+    this.cargarSucursales();
     this.cargar();
   },
   beforeDestroy() {
@@ -1013,6 +1066,21 @@ export default {
     document.removeEventListener('keydown', this.onKeydown);
   },
   methods: {
+    // Mismo catálogo que usa el registro de ingresos (/ingresos-conciliados/opciones)
+    async cargarSucursales() {
+      if (this.opcionesSucursal && this.opcionesSucursal.length) {
+        return;
+      }
+      this.cargandoSucursales = true;
+      try {
+        const response = await axios.get('/ingresos-conciliados/opciones');
+        this.sucursalesCargadas = (response.data && response.data.sucursales) || [];
+      } catch (e) {
+        console.error('No se pudieron cargar las sucursales', e);
+      } finally {
+        this.cargandoSucursales = false;
+      }
+    },
     async cargar() {
       this.cargando = true;
       this.errorCarga = '';
@@ -1542,7 +1610,19 @@ export default {
         this.clientesLocales.push(cliente);
       }
 
+      // Opción del select: la sucursal tal cual; en Transportactics / Intshipperts, la opción de su ciudad
+      const partes = this.partirSucursal(i.sucursal_origen);
+      let sucursalOpcion = String(i.sucursal_origen || '').toUpperCase().trim() || null;
+      if (partes.servicio) {
+        const opciones = this.listaSucursales;
+        sucursalOpcion = opciones.find(o => this.partirSucursal(o).base === partes.base && !o.includes('EXPO'))
+          || opciones.find(o => this.partirSucursal(o).base === partes.base)
+          || partes.base;
+      }
+
       this.encabezado = {
+        sucursal_opcion: sucursalOpcion,
+        servicio: partes.servicio,
         fecha: i.fecha ? String(i.fecha).substring(0, 10) : null,
         banco_receptor: i.banco_receptor || null,
         monto_deposito: this.aNumero(i.monto_deposito),
@@ -1563,6 +1643,7 @@ export default {
       }
 
       const salida = {
+        sucursal_origen: this.sucursalEncabezado || null,
         fecha: e.fecha || null,
         banco_receptor: e.banco_receptor || null,
         monto_deposito: this.redondear(this.aNumero(e.monto_deposito)),
@@ -1578,6 +1659,39 @@ export default {
         }
       }
       return salida;
+    },
+
+    // "NOGALES IMPO" → { base: 'NOGALES', tipo: 'IMPO', servicio: '' }; "MANZANILLO INTSHIPPERTS" → servicio INTSHIPPERTS
+    partirSucursal(valor) {
+      const texto = String(valor || '').toUpperCase().replace(/\s+/g, ' ').trim();
+      let servicio = '';
+      SERVICIOS.forEach(svc => {
+        if (texto.includes(svc.substring(0, 12))) {
+          servicio = svc;
+        }
+      });
+      const tipoMatch = texto.match(/\b(IMPO|EXPO)\b/);
+      const base = texto
+        .replace(/\b(IMPO|EXPO)\b/g, '')
+        .replace(/TRANSPORTACTICS?|INTSHIPPERTS?/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return { base, tipo: tipoMatch ? tipoMatch[1] : '', servicio };
+    },
+
+    // Misma regla que detectarTipoDesglose() del controlador
+    tipoDesgloseDe(sucursal) {
+      const s = String(sucursal || '').toUpperCase();
+      if (s.includes('INTSHIPPERT')) {
+        return 'intshipperts';
+      }
+      if (s.includes('TRANSPORTACTIC')) {
+        return 'transportactics';
+      }
+      if (s.includes('MANZANILLO') || s.includes('ZLO')) {
+        return 'manzanillo';
+      }
+      return 'general';
     },
 
     agregarClienteManual(nombre) {
@@ -1961,6 +2075,33 @@ export default {
 }
 .campo-control:disabled {
   background-color: #f3f4f6;
+}
+.fila-datos-ingreso {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.1fr) minmax(150px, 0.9fr) minmax(190px, 1.1fr) minmax(220px, 1.5fr) minmax(320px, 2.4fr);
+  gap: 1rem;
+  align-items: start;
+}
+@media (max-width: 1279px) {
+  .fila-datos-ingreso {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fila-datos-ingreso__cliente,
+  .fila-datos-ingreso__referencias {
+    grid-column: span 2;
+  }
+}
+.etiqueta-servicio {
+  padding: 2px 10px;
+  border-radius: 9999px;
+  background: #E6F9F5;
+  color: #00866F;
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+.multiselect-compacto ::v-deep .multiselect__option--selected.multiselect__option--highlight {
+  background: #00C09F;
+  color: #fff;
 }
 .multiselect-compacto {
   min-height: 42px;
