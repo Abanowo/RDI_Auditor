@@ -4163,6 +4163,8 @@ class IngresoConciliadoController extends Controller
             'filas.*.operacion_id'        => 'nullable|integer',
             'filas.*.operacion_type'      => 'nullable|string|max:255',
             'filas.*.folio_factura'       => 'nullable|string|max:50',
+            'filas.*.honorarios_facturado' => 'nullable|numeric|min:0',
+            'filas.*.gpc_facturado'        => 'nullable|numeric|min:0',
             // Datos del ingreso (antes en ModalEditarIngreso)
             'encabezado'                      => 'nullable|array',
             'encabezado.sucursal_origen'      => 'nullable|string|max:100',
@@ -4172,6 +4174,7 @@ class IngresoConciliadoController extends Controller
             'encabezado.tipo_comprobante'     => 'nullable|string|max:50',
             'encabezado.cliente_id'           => 'nullable',
             'encabezado.nuevo_cliente_nombre' => 'nullable|string|max:255',
+            'encabezado.metodo_pago'          => 'nullable|string|in:PPD,PUE,ppd,pue',
         ], [
             'filas.*.referencia.required' => 'Todas las operaciones necesitan una referencia.',
             'filas.*.referencia.distinct' => 'Hay referencias repetidas en el desglose.',
@@ -4273,6 +4276,11 @@ class IngresoConciliadoController extends Controller
                 if (!empty($encabezado['tipo_comprobante'])) {
                     $ingreso->tipo_comprobante = $encabezado['tipo_comprobante'];
                 }
+                // Método de pago (PPD / PUE): el TXT del REP lo necesita. Vacío = se deja el que tenía.
+                $metodoPago = strtoupper(trim((string) ($encabezado['metodo_pago'] ?? '')));
+                if (in_array($metodoPago, ['PPD', 'PUE'], true)) {
+                    $ingreso->metodo_pago = $metodoPago;
+                }
                 // Cliente: del catálogo o capturado a mano (misma regla que update())
                 if (!empty($encabezado['cliente_id']) && is_numeric($encabezado['cliente_id'])) {
                     $ingreso->cliente_id = (int) $encabezado['cliente_id'];
@@ -4370,6 +4378,16 @@ class IngresoConciliadoController extends Controller
 
                 $folioFactura = $this->normalizarFolioFactura($fila['folio_factura'] ?? '');
                 $datos['folio_factura'] = ($folioFactura !== '' && strlen($folioFactura) !== 7) ? $folioFactura : null;
+
+                // Total facturado del folio (para calcular lo pendiente). Si no viene, se deja el que ya tenía.
+                $honorariosFacturado = round((float) ($fila['honorarios_facturado'] ?? 0), 2);
+                $gpcFacturado = round((float) ($fila['gpc_facturado'] ?? 0), 2);
+                if ($honorariosFacturado > 0) {
+                    $datos['honorarios_facturado'] = $honorariosFacturado;
+                }
+                if ($gpcFacturado > 0) {
+                    $datos['gpc_facturado'] = $gpcFacturado;
+                }
  
                 foreach ($camposNumericos as $campo) {
                     $datos[$campo] = round($convertir($fila[$campo] ?? 0), 2);

@@ -1,7 +1,8 @@
 <template>
-  <div v-if="mostrar" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4 md:p-8">
+  <div v-if="mostrar" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 modal-rep-fondo">
 
-    <div class="bg-white rounded-xl shadow-2xl w-full max-w-7xl overflow-hidden flex flex-col max-h-[calc(100vh-3rem)]">
+    <!-- Altura máxima con CSS propio: las clases arbitrarias de Tailwind (max-h-[...]) no se generan en este build -->
+    <div class="bg-white rounded-xl shadow-2xl w-full max-w-7xl overflow-hidden flex flex-col modal-rep">
 
       <!-- ENCABEZADO -->
       <div class="px-8 py-6 flex justify-between items-center shrink-0" style="background-color: #2A3A4D;">
@@ -24,7 +25,7 @@
       </div>
 
       <!-- CUERPO -->
-      <div class="p-8 overflow-y-auto flex-1 flex flex-col gap-8">
+      <div class="p-8 overflow-y-auto flex-1 flex flex-col gap-8 modal-rep-cuerpo">
 
         <!-- Aviso PUE -->
         <div v-if="esPUE"
@@ -498,9 +499,25 @@ export default {
   padding: 12px 16px !important;
 }
 
+/* El modal nunca pasa del alto de la ventana; lo que sobra se desplaza dentro del cuerpo */
+.modal-rep-fondo {
+  padding: 1rem;
+}
+.modal-rep {
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+}
+.modal-rep-cuerpo {
+  min-height: 0;
+}
+/* Las secciones conservan su alto (si se encogen, la vista previa recorta las advertencias); el cuerpo hace scroll */
+.modal-rep-cuerpo > * {
+  flex-shrink: 0;
+}
+
 /* Lista de facturas: altura máxima con scroll; el encabezado y el total quedan fijos */
 .tabla-facturas {
-  max-height: 22rem;
+  max-height: min(22rem, 32vh);
 }
 
 .tabla-facturas thead th,

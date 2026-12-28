@@ -124,7 +124,7 @@
                     <svg v-else class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"></path>
                     </svg>
-                    <span>{{ agregandoReferencias ? 'Agregando…' : 'Agregar' }}</span>
+                    <span>{{ agregandoReferencias ? `Buscando ${progresoReferencias.hechas}/${progresoReferencias.total}` : 'Agregar' }}</span>
                     <span v-if="referenciasNuevas.length && !agregandoReferencias" class="boton-agregar__contador">{{ referenciasNuevas.length }}</span>
                   </button>
                 </div>
@@ -143,6 +143,16 @@
                   class="w-5 h-5 rounded border-gray-300 cursor-pointer" style="color: #00C09F;">
                 <span class="text-base font-bold text-gray-700">Nota Cargo</span>
               </label>
+              <span class="inline-flex items-center gap-2" title="Se lee del XML de la factura de honorarios. El REP solo aplica a PPD.">
+                <span class="campo-etiqueta mb-0">Método de pago:</span>
+                <span v-if="leyendoMetodoPago" class="etiqueta-metodo etiqueta-metodo--vacio">Leyendo del XML…</span>
+                <span v-else-if="encabezado.metodo_pago" class="etiqueta-metodo">{{ encabezado.metodo_pago }}</span>
+                <span v-else class="etiqueta-metodo etiqueta-metodo--vacio">Sin identificar en el XML</span>
+                <button v-if="!bloqueado && !leyendoMetodoPago && !encabezado.metodo_pago && filas.length"
+                  type="button" @click="leerMetodoPagoXml" class="text-sm font-bold text-blue-600 hover:text-blue-800">
+                  Volver a leer
+                </button>
+              </span>
               <span v-if="encabezado.servicio" class="etiqueta-servicio">Servicio: {{ encabezado.servicio }}</span>
               <span v-if="cambiaTipoDesglose" class="text-sm font-semibold text-amber-700">
                 Al guardar, el desglose de este ingreso cambiará de columnas por la nueva sucursal.
@@ -313,6 +323,8 @@
                       <p class="text-sm font-semibold text-gray-400 mt-1.5">{{ esFilaBolsa(fila) ? 'Anticipo por desglosar' : etiquetaOperacion(fila) }}</p>
                       <div v-if="fila.folio_factura || fila.pedimento" class="flex flex-wrap gap-1.5 mt-1">
                         <span v-if="fila.folio_factura" class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-xs font-black">Folio {{ fila.folio_factura }}</span>
+                        <span v-if="estadoFolioFila(fila)" class="px-2 py-0.5 rounded text-xs font-black"
+                          :class="estadoFolioFila(fila).clase">{{ estadoFolioFila(fila).texto }}</span>
                         <span v-if="fila.pedimento" class="px-2 py-0.5 rounded bg-gray-100 text-gray-600 text-xs font-bold">Ped. {{ fila.pedimento }}</span>
                       </div>
                       <p v-if="fila._infoSheet" class="text-xs font-semibold mt-1"
@@ -455,6 +467,46 @@
             class="mt-4 text-green-700 bg-green-100 hover:bg-green-200 px-5 py-2.5 rounded-lg font-bold flex items-center gap-2 transition-colors">
             <span class="text-xl leading-none">+</span> Agregar operación
           </button>
+
+          <!-- PAGOS A CUENTA DE LAS FACTURAS (igual que en el registro de ingresos) -->
+          <div v-if="seccionesDocumentos.length" class="mt-6 p-5 bg-white border border-gray-200 rounded-xl shadow-sm flex flex-col gap-6">
+            <div>
+              <h5 class="text-base font-black uppercase tracking-wide text-gray-700">Pagos a cuenta de las facturas</h5>
+              <p class="text-sm text-gray-500">El abono es lo que cubre este ingreso de cada folio (la suma de sus renglones en el desglose).</p>
+            </div>
+
+            <div v-for="seccion in seccionesDocumentos" :key="'sec-' + seccion.llave" class="overflow-x-auto">
+              <p class="text-sm font-black uppercase text-gray-600 mb-2">{{ seccion.titulo }}</p>
+              <table class="w-full text-base">
+                <thead class="text-gray-500 text-sm font-bold uppercase border-b border-gray-200">
+                  <tr>
+                    <th class="text-left py-2 pr-3">Folio</th>
+                    <th class="text-right py-2 px-3">Facturado</th>
+                    <th class="text-right py-2 px-3">Pagado antes</th>
+                    <th class="text-right py-2 px-3">Pendiente</th>
+                    <th class="text-right py-2 px-3">Abono (este ingreso)</th>
+                    <th class="text-right py-2 pl-3">Queda</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="d in seccion.documentos" :key="seccion.llave + '-' + d.folio" class="border-b border-gray-100">
+                    <td class="py-2 pr-3 font-black text-gray-800">{{ d.folio }}</td>
+                    <td class="py-2 px-3 text-right">{{ formatearDinero(d.total_facturado) }}</td>
+                    <td class="py-2 px-3 text-right text-gray-500">{{ formatearDinero(d.pagado_previo) }}</td>
+                    <td class="py-2 px-3 text-right font-bold" :class="d.pendiente > 0 ? 'text-orange-600' : 'text-green-600'">
+                      {{ d.pendiente > 0 ? formatearDinero(d.pendiente) : 'Liquidada' }}
+                    </td>
+                    <td class="py-2 px-3 text-right font-bold text-gray-800">{{ formatearDinero(d.abono) }}</td>
+                    <td class="py-2 pl-3 text-right font-black" :class="d.queda === 0 ? 'text-green-600' : 'text-red-600'">
+                      <template v-if="d.queda > 0">{{ formatearDinero(d.queda) }}</template>
+                      <template v-else-if="d.queda < 0">Excede por {{ formatearDinero(-d.queda) }}</template>
+                      <template v-else>Se liquida</template>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
           </div>
 
         <datalist id="conceptos-maniobras">
@@ -730,6 +782,9 @@ const ESTATUS_PAGO = [
 
 const SERVICIOS = ['TRANSPORTACTICS', 'INTSHIPPERTS'];
 
+// Búsquedas en buscar-sheet que corren al mismo tiempo al agregar varias referencias
+const BUSQUEDAS_SIMULTANEAS = 4;
+
 const CAMPOS_TEXTO = PROVEEDORES.reduce((acc, p) => acc.concat([p.proveedor, p.factura, p.estatus]), []);
 
 let contadorUid = 0;
@@ -795,12 +850,18 @@ export default {
         banco_receptor: null,
         monto_deposito: 0,
         tipos_comprobante: [],
+        metodo_pago: null,
         cliente: null
       },
       clientesLocales: [],
+      // Facturas y notas de cargo por folio: { folio, total_facturado, pagado_previo } (pagado en otros ingresos)
+      documentosFactura: {},
+      documentosNota: {},
       // Varias referencias a la vez
       referenciasNuevas: [],
-      agregandoReferencias: false
+      agregandoReferencias: false,
+      progresoReferencias: { hechas: 0, total: 0 },
+      leyendoMetodoPago: false
     };
   },
   computed: {
@@ -1019,6 +1080,50 @@ export default {
     },
     hayCambios() {
       return this.estadoComparable() !== this.snapshot;
+    },
+    // Abonos de este ingreso por folio (suma de los renglones del desglose)
+    abonosPorFolio() {
+      const factura = {};
+      const nota = {};
+      this.filas.forEach(fila => {
+        const clave = this.claveFolio(fila.folio_factura);
+        if (!clave) {
+          return;
+        }
+        factura[clave] = this.redondear((factura[clave] || 0) + this.montoFacturaFila(fila));
+        nota[clave] = this.redondear((nota[clave] || 0) + this.totalGpcFila(fila));
+      });
+      return { factura, nota };
+    },
+    seccionesDocumentos() {
+      const armar = (mapa, abonos) => Object.keys(mapa)
+        .filter(clave => abonos[clave] !== undefined)
+        .map(clave => {
+          const d = mapa[clave];
+          const total = this.aNumero(d.total_facturado);
+          const pagado = this.aNumero(d.pagado_previo);
+          const pendiente = this.redondear(Math.max(0, total - pagado));
+          const abono = this.redondear(abonos[clave] || 0);
+          let queda = this.redondear(pendiente - abono);
+          if (Math.abs(queda) < 0.01) {
+            queda = 0;
+          }
+          return { folio: d.folio || clave, total_facturado: total, pagado_previo: pagado, pendiente, abono, queda };
+        })
+        .filter(d => d.total_facturado > 0);
+
+      const secciones = [];
+      if (this.mostrarGpc) {
+        const notas = armar(this.documentosNota, this.abonosPorFolio.nota);
+        if (notas.length) {
+          secciones.push({ llave: 'notas', titulo: 'Notas de cargo (GPC)', documentos: notas });
+        }
+      }
+      const facturas = armar(this.documentosFactura, this.abonosPorFolio.factura);
+      if (facturas.length) {
+        secciones.push({ llave: 'facturas', titulo: `Facturas de ${this.etiquetaFactura.toLowerCase()}`, documentos: facturas });
+      }
+      return secciones;
     }
   },
   watch: {
@@ -1096,8 +1201,13 @@ export default {
         this.cargarEncabezado();
         this.detallesAbiertos = [];
         this.snapshot = this.estadoComparable();
+        this.cargarDocumentosIngreso();
         if (!this.bloqueado) {
           this.cargarReferenciasSheet();
+          // Ingresos sin método de pago: se lee del XML de honorarios de sus operaciones
+          if (!this.encabezado.metodo_pago && this.filas.length) {
+            this.leerMetodoPagoXml();
+          }
         }
       } catch (error) {
         console.error('Error cargando desglose', error);
@@ -1121,6 +1231,8 @@ export default {
         enviar_complemento: raw ? !!Number(raw.enviar_complemento || 0) : false,
         complemento_pago_id: raw ? (raw.complemento_pago_id || null) : null,
         folio_factura: raw && raw.folio_factura ? String(raw.folio_factura) : '',
+        honorarios_facturado: raw ? this.aNumero(raw.honorarios_facturado) : 0,
+        gpc_facturado: raw ? this.aNumero(raw.gpc_facturado) : 0,
         _esBolsa: false,
         _buscando: false,
         _infoSheet: '',
@@ -1145,7 +1257,9 @@ export default {
           enviar_complemento: this.esManzanillo && !!f.enviar_complemento && !this.filaBloqueada(f),
           operacion_id: f.operacion_id || null,
           operacion_type: f.operacion_type || 'GENERICO',
-          folio_factura: f.folio_factura ? String(f.folio_factura).trim() : null
+          folio_factura: f.folio_factura ? String(f.folio_factura).trim() : null,
+          honorarios_facturado: this.redondear(this.aNumero(f.honorarios_facturado)),
+          gpc_facturado: this.redondear(this.aNumero(f.gpc_facturado))
         };
         CAMPOS_NUMERICOS.forEach(campo => {
           salida[campo] = this.redondear(this.aNumero(f[campo]));
@@ -1557,6 +1671,16 @@ export default {
         }
       }
 
+      this.registrarDocumentos(datos.facturas_honorarios, datos.notas_cargo);
+
+      // Método de pago leído del XML (si alguna factura es PPD, el ingreso es PPD)
+      const metodoXml = String(datos.metodo_pago || '').toUpperCase().trim();
+      if (metodoXml === 'PPD' || (metodoXml === 'PUE' && this.encabezado.metodo_pago !== 'PPD')) {
+        this.encabezado.metodo_pago = metodoXml;
+      }
+      this.asignarFacturado(fila);
+      this.filas.filter(f => f !== fila && f.folio_factura).forEach(f => this.asignarFacturado(f));
+
       partes.unshift(fila.operacion_id ? 'Operación vinculada' : 'No se encontró la operación en el sistema');
       if (!fila.folio_factura) {
         partes.push('sin folio de factura');
@@ -1567,6 +1691,128 @@ export default {
       // Con montos cargados, el depósito se mueve a la suma del desglose (como en el registro de ingresos)
       if (!this.soloVincularReferencia()) {
         this.sincronizarDepositoConDesglose();
+      }
+    },
+
+    // =====================================================================
+    // PAGOS A CUENTA DE LAS FACTURAS
+    // =====================================================================
+    claveFolio(folio) {
+      return String(folio || '').replace(/[^0-9]/g, '').replace(/^0+/, '');
+    },
+
+    // Lo que el renglón abona a la factura (honorarios; en Transportactics el flete; en Intshipperts factura + ALMAN)
+    montoFacturaFila(fila) {
+      if (this.tipo === 'transportactics') {
+        return this.aNumero(fila.flete);
+      }
+      if (this.tipo === 'intshipperts') {
+        return this.redondear(this.aNumero(fila.flete) + this.aNumero(fila.anticipo));
+      }
+      return this.aNumero(fila.monto_cfdi);
+    },
+
+    // Folios ya guardados en este ingreso (lo pagado antes excluye este ingreso)
+    async cargarDocumentosIngreso() {
+      try {
+        const response = await axios.get(`/ingresos-conciliados/${this.ingresoId}/facturas-honorarios`);
+        this.registrarDocumentos(response.data.facturas, response.data.notas);
+      } catch (error) {
+        console.error('No se pudieron cargar las facturas del ingreso', error);
+      }
+    },
+
+    registrarDocumentos(facturas, notas) {
+      const guardar = (destino, lista) => {
+        (Array.isArray(lista) ? lista : []).forEach(d => {
+          const clave = this.claveFolio(d.folio);
+          if (!clave || this.aNumero(d.total_facturado) <= 0) {
+            return;
+          }
+          this.$set(destino, clave, {
+            folio: String(d.folio),
+            total_facturado: this.aNumero(d.total_facturado),
+            pagado_previo: this.aNumero(d.pagado_previo)
+          });
+        });
+      };
+      guardar(this.documentosFactura, facturas);
+      guardar(this.documentosNota, notas);
+    },
+
+    // Total facturado del folio en el renglón (se guarda para volver a calcular lo pendiente al reabrir)
+    asignarFacturado(fila) {
+      const clave = this.claveFolio(fila.folio_factura);
+      if (!clave) {
+        return;
+      }
+      if (this.documentosFactura[clave]) {
+        fila.honorarios_facturado = this.documentosFactura[clave].total_facturado;
+      }
+      if (this.documentosNota[clave]) {
+        fila.gpc_facturado = this.documentosNota[clave].total_facturado;
+      }
+    },
+
+    // Chip del renglón: si con este ingreso el folio se liquida o queda saldo
+    estadoFolioFila(fila) {
+      const clave = this.claveFolio(fila.folio_factura);
+      if (!clave) {
+        return null;
+      }
+      let encontrado = false;
+      let queda = 0;
+      let excede = 0;
+      this.seccionesDocumentos.forEach(seccion => {
+        const doc = seccion.documentos.find(d => this.claveFolio(d.folio) === clave);
+        if (doc) {
+          encontrado = true;
+          if (doc.queda > 0) {
+            queda += doc.queda;
+          } else if (doc.queda < 0) {
+            excede += -doc.queda;
+          }
+        }
+      });
+      if (!encontrado) {
+        return null;
+      }
+      if (excede >= 0.01) {
+        return { texto: `Excede ${this.formatearDinero(excede)}`, clase: 'bg-red-100 text-red-700' };
+      }
+      if (queda >= 0.01) {
+        return { texto: `Queda ${this.formatearDinero(queda)}`, clase: 'bg-orange-100 text-orange-700' };
+      }
+      return { texto: 'Se liquida', clase: 'bg-green-100 text-green-700' };
+    },
+
+    // Lee PPD / PUE del XML de honorarios con una sola búsqueda de todas las referencias del ingreso
+    async leerMetodoPagoXml() {
+      const terminos = [...new Set(this.filas
+        .filter(f => !this.esFilaBolsa(f))
+        .map(f => this.terminoBusqueda({ label: f.referencia, pedimento: f.pedimento, folio_sc: f.folio_factura }))
+        .map(t => String(t || '').trim())
+        .filter(t => this.textoBuscable(t)))];
+      if (!terminos.length) {
+        return;
+      }
+      this.leyendoMetodoPago = true;
+      try {
+        const response = await axios.post('/ingresos-conciliados/buscar-sheet', {
+          pedimentos: terminos,
+          sucursal: this.sucursalBusqueda(),
+          tipo_comprobante: ['CFDI'],
+          ingreso_id: this.ingreso.id,
+          cliente: this.ingreso.cliente_nombre || null
+        });
+        const metodo = String((response.data && response.data.metodo_pago) || '').toUpperCase().trim();
+        if (metodo === 'PPD' || metodo === 'PUE') {
+          this.encabezado.metodo_pago = metodo;
+        }
+      } catch (error) {
+        console.error('No se pudo leer el método de pago del XML', error);
+      } finally {
+        this.leyendoMetodoPago = false;
       }
     },
 
@@ -1627,6 +1873,7 @@ export default {
         banco_receptor: i.banco_receptor || null,
         monto_deposito: this.aNumero(i.monto_deposito),
         tipos_comprobante: tipos,
+        metodo_pago: ['PPD', 'PUE'].includes(String(i.metodo_pago || '').toUpperCase()) ? String(i.metodo_pago).toUpperCase() : null,
         cliente
       };
       this._tipoComprobanteOriginal = tipo;
@@ -1648,6 +1895,7 @@ export default {
         banco_receptor: e.banco_receptor || null,
         monto_deposito: this.redondear(this.aNumero(e.monto_deposito)),
         tipo_comprobante: tipoComprobante,
+        metodo_pago: e.metodo_pago || null,
         cliente_id: null,
         nuevo_cliente_nombre: null
       };
@@ -1712,14 +1960,50 @@ export default {
         if (elegidas.has(clave)) {
           return;
         }
-        // Si existe en el Sheet se usa esa opción (así se busca su operación y folio)
-        const delSheet = this.referenciasSheet.find(o => String(o.label).trim().toUpperCase() === clave);
+        // Si existe en el Sheet (por etiqueta, folio SC o pedimento) se usa esa opción
+        const delSheet = this.opcionSheetPorTexto(fragmento);
+        if (delSheet && elegidas.has(String(delSheet.label).toUpperCase())) {
+          return;
+        }
         this.referenciasNuevas.push(delSheet || { label: fragmento, _libre: true });
+        if (delSheet) {
+          elegidas.add(String(delSheet.label).toUpperCase());
+        }
         elegidas.add(clave);
       });
     },
 
-    // Un renglón por cada referencia elegida; las del Sheet se vinculan (y en otras sucursales llenan montos)
+    // Busca en la lista del Sheet la opción que corresponde a un folio / pedimento escrito a mano
+    opcionSheetPorTexto(texto) {
+      const clave = String(texto || '').trim().toUpperCase();
+      if (!clave) {
+        return null;
+      }
+      const exacta = this.referenciasSheet.find(o => String(o.label).trim().toUpperCase() === clave);
+      if (exacta) {
+        return exacta;
+      }
+      const soloDigitos = v => String(v || '').replace(/\D/g, '').replace(/^0+/, '');
+      const sinEspacios = v => String(v || '').toUpperCase().replace(/\s+/g, '');
+      const digitos = soloDigitos(clave);
+      return this.referenciasSheet.find(o => {
+        if (sinEspacios(o.folio_sc) === sinEspacios(clave) || sinEspacios(o.pedimento) === sinEspacios(clave)) {
+          return true;
+        }
+        if (digitos.length >= 4) {
+          return soloDigitos(o.folio_sc) === digitos || soloDigitos(o.pedimento) === digitos || soloDigitos(o.folio_tr) === digitos;
+        }
+        return false;
+      }) || null;
+    },
+
+    // ¿El texto libre parece folio o pedimento? (lleva números). "ANTICIPO CLIENTE" no se busca.
+    textoBuscable(texto) {
+      return /\d{3,}/.test(String(texto || ''));
+    },
+
+    // Un renglón por cada referencia elegida. Al agregar se busca la información de cada folio:
+    // las del Sheet y también las escritas a mano que traen folio / pedimento.
     async agregarReferenciasSeleccionadas() {
       if (this.referenciasNuevas.length === 0) {
         return;
@@ -1750,6 +2034,9 @@ export default {
         fila.referencia = etiqueta;
         if (!opcion._libre) {
           pendientes.push({ fila, opcion });
+        } else if (this.textoBuscable(etiqueta)) {
+          // Folio escrito a mano: se busca igual en buscar-sheet
+          pendientes.push({ fila, opcion: { label: etiqueta, folio_sc: etiqueta, pedimento: /^\d{7}$/.test(etiqueta) ? etiqueta : '' } });
         }
       });
 
@@ -1758,17 +2045,36 @@ export default {
       if (pendientes.length) {
         this.agregandoReferencias = true;
         try {
-          // Una búsqueda a la vez para no saturar buscar-sheet
-          for (const { fila, opcion } of pendientes) {
-            await this.seleccionarReferencia(fila, opcion);
-          }
+          // Varias búsquedas al mismo tiempo (máximo BUSQUEDAS_SIMULTANEAS para no saturar buscar-sheet)
+          let siguiente = 0;
+          this.progresoReferencias = { hechas: 0, total: pendientes.length };
+          const trabajador = async () => {
+            while (siguiente < pendientes.length) {
+              const { fila, opcion } = pendientes[siguiente++];
+              await this.seleccionarReferencia(fila, opcion);
+              this.progresoReferencias.hechas++;
+            }
+          };
+          const cuantos = Math.min(BUSQUEDAS_SIMULTANEAS, pendientes.length);
+          await Promise.all(Array.from({ length: cuantos }, trabajador));
         } finally {
           this.agregandoReferencias = false;
         }
       }
 
+      const sinDatos = pendientes.filter(p => p.fila._infoSheetError).map(p => p.fila.referencia);
       if (repetidas.length) {
         Swal.fire('Referencias repetidas', `Ya estaban en el desglose: ${repetidas.join(', ')}`, 'info');
+      } else if (sinDatos.length) {
+        Swal.fire({
+          title: 'Revisa estas referencias',
+          text: `No se encontró la operación o el folio de: ${sinDatos.join(', ')}. Puedes capturar los montos a mano.`,
+          icon: 'warning',
+          toast: true,
+          position: 'top-end',
+          timer: 5000,
+          showConfirmButton: false
+        });
       }
     },
 
@@ -2090,6 +2396,19 @@ export default {
   .fila-datos-ingreso__referencias {
     grid-column: span 2;
   }
+}
+.etiqueta-metodo {
+  padding: 2px 10px;
+  border-radius: 9999px;
+  background: #E0E7FF;
+  color: #3730A3;
+  font-size: 0.9rem;
+  font-weight: 900;
+}
+.etiqueta-metodo--vacio {
+  background: #FEF3C7;
+  color: #B45309;
+  font-weight: 700;
 }
 .etiqueta-servicio {
   padding: 2px 10px;
