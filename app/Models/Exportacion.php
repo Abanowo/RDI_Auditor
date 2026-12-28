@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\AuditaExpediente;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
 class Exportacion extends Model
 {
-    use HasFactory;
+    use HasFactory, AuditaExpediente;
 
     protected $table = 'operaciones_exportacion';
     protected $primaryKey = 'id_exportacion';

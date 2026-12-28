@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\AuditaExpediente;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
@@ -12,7 +13,7 @@ use Illuminate\Support\Str;
 
 class Importacion extends Model
 {
-    use HasFactory;
+    use HasFactory, AuditaExpediente;
 
     protected $table = 'operaciones_importacion';
     protected $primaryKey = 'id_importacion';

@@ -6,7 +6,8 @@ use App\Http\Controllers\IngresoConciliadoController;
 use App\Http\Controllers\ControlProveedoresController;
 use App\Http\Controllers\CotizacionController;
 use App\Http\Controllers\PlantillaProductoController;
-use App\Models\Importacion;
+use App\Http\Controllers\ImportacionesController;
+use App\Http\Controllers\ExportacionesController;
 
 /*
 |--------------------------------------------------------------------------
@@ -41,8 +42,33 @@ Route::post('/auditoria/llenar-gpc-directo/confirmar', [AuditoriaImpuestosContro
 // ====================================================================
 Route::prefix('control-proveedores')->group(function () {
     Route::get('/', [ControlProveedoresController::class, 'index']);
-    Route::put('/{id}', [ControlProveedoresController::class, 'update']);
-    Route::post('/{id}/enviar-orden', [ControlProveedoresController::class, 'enviarAOrdenPago']);
+
+    // Saldo por proveedor
+    Route::get('/resumen-proveedores', [ControlProveedoresController::class, 'resumenProveedores']);
+    Route::get('/resumen-proveedores/detalle', [ControlProveedoresController::class, 'detalleProveedor']);
+
+    // Órdenes de pago
+    Route::post('/ordenes/por-proveedor', [ControlProveedoresController::class, 'generarOrdenPorProveedor']);
+    Route::post('/ordenes', [ControlProveedoresController::class, 'generarOrdenes']);
+
+    // Facturas del proveedor (PDF/XML): se suben a mano y se auditan antes del ZIP
+    Route::post('/facturas', [ControlProveedoresController::class, 'subirFacturas']);
+    Route::get('/facturas/{id}', [ControlProveedoresController::class, 'verFactura'])->where('id', '[0-9]+');
+    Route::delete('/facturas/{id}', [ControlProveedoresController::class, 'eliminarFactura'])->where('id', '[0-9]+');
+    Route::post('/facturas/{id}/auditar', [ControlProveedoresController::class, 'auditarFactura'])->where('id', '[0-9]+');
+
+    // 🔥 2. RUTAS DINÁMICAS (CON {id}) - SIEMPRE VAN DEBAJO
+    Route::get('/ordenes/{id}', [ControlProveedoresController::class, 'verOrden'])->where('id', '[0-9]+');
+    Route::put('/ordenes/{id}', [ControlProveedoresController::class, 'actualizarOrden'])->where('id', '[0-9]+');
+    Route::post('/ordenes/{id}/aprobar', [ControlProveedoresController::class, 'aprobarOrden'])->where('id', '[0-9]+');
+    Route::post('/ordenes/{id}/rechazar', [ControlProveedoresController::class, 'rechazarOrden'])->where('id', '[0-9]+');
+    Route::post('/ordenes/{id}/pagar', [ControlProveedoresController::class, 'pagarOrden'])->where('id', '[0-9]+');
+    Route::get('/ordenes/{id}/descargar', [ControlProveedoresController::class, 'descargarOrden'])->where('id', '[0-9]+');
+    Route::get('/ordenes/{id}/facturas', [ControlProveedoresController::class, 'facturasOrden'])->where('id', '[0-9]+');
+
+    // Cuentas por pagar
+    Route::put('/{id}', [ControlProveedoresController::class, 'update'])->where('id', '[0-9]+');
+    Route::post('/{id}/enviar-orden', [ControlProveedoresController::class, 'enviarOrden'])->where('id', '[0-9]+');
 });
 
 // =====================================================================
@@ -142,8 +168,19 @@ Route::get('/datos-usuario-actual', function () {
     return response()->json(auth()->user());
 });
 
-Route::get('importaciones/{importacion}/texto-correo', fn (Importacion $importacion) => $importacion->respuestaTextoCorreo())
-    ->name('importaciones.texto-correo');
+// =====================================================================
+// RUTAS DE IMPORTACIONES Y EXPORTACIONES
+// =====================================================================
+Route::prefix('importaciones')->name('importaciones.')->group(function () {
+    Route::get('/auditoria-expediente', [ImportacionesController::class, 'auditoriaPorPedimento'])->name('auditoria-expediente.pedimentos');
+    Route::get('/{importacion}/texto-correo', [ImportacionesController::class, 'textoCorreo'])->name('texto-correo');
+    Route::get('/{importacion}/auditoria-expediente', [ImportacionesController::class, 'auditoriaExpediente'])->name('auditoria-expediente');
+});
+
+Route::prefix('exportaciones')->name('exportaciones.')->group(function () {
+    Route::get('/auditoria-expediente', [ExportacionesController::class, 'auditoriaPorPedimento'])->name('auditoria-expediente.pedimentos');
+    Route::get('/{exportacion}/auditoria-expediente', [ExportacionesController::class, 'auditoriaExpediente'])->name('auditoria-expediente');
+});
 
 // Atrapa cualquier URL que no coincida con las de arriba y le entrega el control a Vue Router.
 Route::get('/{any}', function () {
