@@ -240,10 +240,20 @@ class GeneradorTxtRep
             : $this->documentosDesdeIngreso($ingreso, $perfil);
 
         if (!empty($documentos)) {
+            // También descarta las facturas PUE (no llevan complemento de pago) y deja el aviso
             $documentos = $this->completarUuids($documentos, $ingreso, $perfil);
+
+            if (empty($documentos) && !empty($this->resumen['descartadas_pue'])) {
+                $this->errores['saldarPUE'] = 'Todas las facturas del ingreso son PUE ('
+                    . implode(', ', $this->resumen['descartadas_pue'])
+                    . '); el complemento de pago solo aplica a facturas PPD.';
+                return [];
+            }
         }
 
-        // 2b. Si la factura se emitió a otra razón social, el REP va a nombre del receptor del XML
+        // 2b. Razón social del REP según el Receptor del XML de la factura
+        //     - Intshipperts: siempre la del XML (sus facturas van a otro nombre)
+        //     - Demás: si se facturó a otra razón social, se busca en el endpoint del cliente
         if (!empty($documentos)) {
             $perfil = $this->empresaEmisora($sucursal) === 'INTSHIPPERTS'
                 ? $this->perfilDesdeReceptorXml($perfil, $documentos)
@@ -1013,6 +1023,7 @@ class GeneradorTxtRep
         $serie = $this->valorEmpresa('saldar_serie', strtoupper(trim((string) ($perfil['sucursal']['SaldarSERIE'] ?? ''))));
         $porFolio = [];
         $operacionesPorFolio = [];
+        $filasPorFolio = [];
         $soloFactura = $this->empresaEmisora((string) $ingreso->sucursal_origen) === 'INTSHIPPERTS';
 
         $filas = DB::table('ingreso_operacion')->where('ingreso_id', $ingreso->id)->get();
@@ -1052,6 +1063,7 @@ class GeneradorTxtRep
             }
             $porFolio[$folio] = round(($porFolio[$folio] ?? 0) + $importe, 2);
             $this->filasIncluidas[] = (int) $fila->id;
+            $filasPorFolio[$folio][] = (int) $fila->id;
 
             if (!empty($fila->operacion_id)) {
                 $operacionesPorFolio[$folio][] = [
@@ -1085,6 +1097,8 @@ class GeneradorTxtRep
                 'importe'     => $importe,
                 'serie'       => $serie,
                 'operaciones' => $operacionesPorFolio[$folio] ?? [],
+                // Renglones de ingreso_operacion de este folio (si la factura es PUE se quitan del REP)
+                'filas'       => $filasPorFolio[$folio] ?? [],
             ];
         }
 
@@ -1113,6 +1127,9 @@ class GeneradorTxtRep
             })
             ->values()
             ->all();
+
+        $this->resumen['descartadas_pue'] = [];
+        $descartar = [];
 
         foreach ($documentos as $i => $documento) {
             $folio = $this->soloAlfanumerico((string) ($documento['folio'] ?? ''));
@@ -1145,7 +1162,23 @@ class GeneradorTxtRep
                 continue;
             }
 
+            // Factura PUE: ya está pagada en una exhibición, no lleva complemento de pago
+            $metodoPago = strtoupper(trim((string) ($encontrado['metodo_pago'] ?? '')));
+            if ($metodoPago === 'PUE') {
+                $etiqueta = trim(($encontrado['serie'] ?: ($documento['serie'] ?? '')) . ' ' . ($encontrado['folio_numero'] ?: $folio));
+                $this->resumen['descartadas_pue'][] = $etiqueta;
+                $this->advertencias["saldarPUE#{$folio}"] = "La factura {$etiqueta} es PUE: no lleva complemento de pago y se quitó del REP"
+                    . (!empty($documento['importe']) ? ' (importe ' . number_format((float) $documento['importe'], 2) . ').' : '.');
+                $descartar[] = $i;
+                // Sus renglones no quedan ligados al complemento
+                if (!empty($documento['filas'])) {
+                    $this->filasIncluidas = array_values(array_diff($this->filasIncluidas, $documento['filas']));
+                }
+                continue;
+            }
+
             $documentos[$i]['uuid'] = $encontrado['uuid'];
+            $documentos[$i]['metodo_pago'] = $metodoPago;
             $documentos[$i]['receptor'] = [
                 'rfc'     => $encontrado['receptor_rfc'] ?? '',
                 'nombre'  => $encontrado['receptor_nombre'] ?? '',
@@ -1178,7 +1211,11 @@ class GeneradorTxtRep
             }
         }
 
-        return $documentos;
+        foreach ($descartar as $i) {
+            unset($documentos[$i]);
+        }
+
+        return array_values($documentos);
     }
 
     /**
@@ -1307,6 +1344,7 @@ class GeneradorTxtRep
 
         $datos = [
             'uuid' => $uuid, 'tipo' => '', 'folio' => '', 'folio_numero' => '', 'serie' => '', 'total' => 0.0, 'lugar_expedicion' => '',
+            'metodo_pago' => '',
             'receptor_rfc' => '', 'receptor_nombre' => '', 'receptor_cp' => '', 'receptor_regimen' => '',
         ];
 
@@ -1323,6 +1361,7 @@ class GeneradorTxtRep
             $datos['serie'] = strtoupper($atributo('Serie', $attrs));
             $datos['total'] = (float) str_replace(',', '', $atributo('Total', $attrs));
             $datos['lugar_expedicion'] = $this->soloDigitos($atributo('LugarExpedicion', $attrs));
+            $datos['metodo_pago'] = strtoupper($atributo('MetodoPago', $attrs));
         }
 
         // Receptor: a quién se emitió la factura (puede ser otra razón social del cliente)
