@@ -26,9 +26,20 @@
         <div class="grid grid-cols-4 gap-5">
           <div class="col-span-1">
             <label class="block text-sm font-bold text-gray-500 uppercase mb-2">SUCURSAL ORIGEN *</label>
-            <multiselect v-model="form.sucursal_origen" :options="opcionesSucursal" placeholder="Seleccione..."
-              :show-labels="false" class="text-lg">
+            <multiselect v-model="sucursalBase" :options="basesDisponibles" placeholder="Seleccione..."
+              :show-labels="false" class="text-lg" @input="componerSucursalOrigen">
             </multiselect>
+
+            <!-- Tipo de operación: uno o los dos (las marítimas solo son importación) -->
+            <div v-if="sucursalBase && !esBaseMaritima" class="mt-2 flex flex-wrap items-center gap-2">
+              <label v-for="tipoOp in tiposOperacionDisponibles" :key="'tipo-' + tipoOp.value"
+                class="chip-tipo" :class="{ 'chip-tipo--activo': tiposOperacion.includes(tipoOp.value) }">
+                <input type="checkbox" :value="tipoOp.value" :checked="tiposOperacion.includes(tipoOp.value)"
+                  class="sr-only" @change="alternarTipoOperacion(tipoOp.value)">
+                {{ tipoOp.label }}
+              </label>
+            </div>
+            <p v-else-if="sucursalBase && esBaseMaritima" class="mt-2 text-sm font-bold text-gray-500">Marítima: solo importación</p>
 
             <div v-if="sucursalSeleccionada && (esSucursalOtraBase || esSucursalManzanilloBase)" class="mt-2 flex items-center gap-4">
               <label v-if="esSucursalOtraBase"
@@ -144,7 +155,8 @@
             <p class="text-sm mt-1">Para un depósito sin operación (anticipo, garantías, etc.) escribe la referencia; se agrega aquí y capturas el monto.</p>
           </div>
 
-          <div v-else class="border border-gray-200 rounded-xl overflow-x-auto">
+          <!-- Espacio extra abajo mientras el select de referencia está abierto (el scroll horizontal recorta la lista) -->
+          <div v-else class="border border-gray-200 rounded-xl overflow-x-auto transition-all" :class="{ 'espacio-select-abierto': selectReferenciaAbierto }">
             <table class="w-full text-base">
               <thead class="bg-gray-50 text-gray-500 text-sm font-bold border-b border-gray-200">
                 <tr>
@@ -159,9 +171,30 @@
               <tbody>
                 <tr v-for="(fila, index) in filas" :key="'fila-' + fila._uid" class="border-b border-gray-100 align-top">
                   <td class="px-4 py-3">
-                    <input type="text" v-model="fila.referencia"
-                      class="w-full px-3 py-2 border border-gray-300 rounded-md font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="Pedimento, contenedor o concepto">
+                    <!-- Referencias del Google Sheet (o texto libre con Enter) -->
+                    <multiselect
+                      :value="fila.referencia ? { label: fila.referencia } : null"
+                      :options="opcionesReferenciaFila"
+                      track-by="label" label="label"
+                      :taggable="true" :allow-empty="false" :show-labels="false" :options-limit="200"
+                      :loading="cargandoSheet"
+                      placeholder="Pedimento, contenedor o concepto"
+                      tag-placeholder="Enter para usar este texto"
+                      open-direction="bottom"
+                      class="multiselect-referencia"
+                      @open="selectReferenciaAbierto = true"
+                      @close="selectReferenciaAbierto = false"
+                      @select="opcion => seleccionarReferenciaFila(fila, opcion)"
+                      @tag="texto => referenciaManualFila(fila, texto)">
+                      <template slot="option" slot-scope="props">
+                        <div class="leading-tight">
+                          <div class="font-bold">{{ props.option.label }}</div>
+                          <div v-if="props.option.cliente && !props.option.isTag" class="text-xs opacity-70">{{ props.option.cliente }}</div>
+                          <div v-if="props.option.isTag" class="text-xs opacity-70">Usar "{{ props.option.label }}" como texto libre</div>
+                        </div>
+                      </template>
+                      <template slot="noResult">No está en el Sheet. Enter para usarlo como texto libre.</template>
+                    </multiselect>
                     <p class="text-sm font-semibold text-gray-400 mt-1.5">{{ etiquetaOperacion(fila) }}</p>
                     <div v-if="fila.folio_factura || fila.pedimento" class="flex flex-wrap gap-1.5 mt-1">
                       <span v-if="fila.folio_factura" class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-xs font-black">Folio {{ fila.folio_factura }}</span>
@@ -354,6 +387,7 @@ import 'vue-multiselect/dist/vue-multiselect.min.css';
 import VueCtkDateTimePicker from 'vue-ctk-date-time-picker';
 import 'vue-ctk-date-time-picker/dist/vue-ctk-date-time-picker.css';
 import { filtrarBancos } from '../../utils/bancosPorSucursal';
+import { TIPOS_OPERACION, basesSucursal, componerSucursal, sinTipoOperacion } from '../../utils/sucursalOperacion';
 
 // Columnas del desglose por tipo de ingreso (mismas que ModalDesgloseIngreso.vue)
 const CONCEPTOS_POR_TIPO = {
@@ -436,6 +470,11 @@ export default {
       isSubmitting: false,
       cargandoSheet: false,
       pedimentosSheet: [],
+      selectReferenciaAbierto: false,
+      // Sucursal (ciudad) y tipo de operación por separado; se guardan juntos en sucursal_origen
+      sucursalBase: null,
+      tiposOperacion: ['IMPO'],
+      tiposOperacionDisponibles: TIPOS_OPERACION,
       tiposComprobanteArray: ['CFDI'],
       checkTransportactics: false,
       checkIntshipperts: false,
@@ -478,6 +517,15 @@ export default {
     };
   },
   computed: {
+    catalogoSucursales() {
+      return basesSucursal(this.opcionesSucursal);
+    },
+    basesDisponibles() {
+      return this.catalogoSucursales.bases;
+    },
+    esBaseMaritima() {
+      return !!this.sucursalBase && this.catalogoSucursales.maritimas.has(this.sucursalBase);
+    },
     sucursalSeleccionada() {
       const s = this.form.sucursal_origen;
       return typeof s === 'object' && s !== null ? (s.nombre || s.id) : (s || '');
@@ -674,13 +722,22 @@ export default {
       });
     },
 
+    // Opciones del select de referencia de cada renglón: las del Sheet (del cliente) que no están en otro renglón
+    opcionesReferenciaFila() {
+      const usadas = new Set(this.filas.map(f => String(f.referencia || '').trim().toUpperCase()).filter(Boolean));
+      return (this.opcionesPedimentos || [])
+        .filter(o => o && (o.label || o.folio || o.pedimento))
+        .map(o => ({ ...o, label: String(o.label || o.folio || o.pedimento) }))
+        .filter(o => !usadas.has(this.textoReferencia(o).toUpperCase()) && !usadas.has(String(o.label).trim().toUpperCase()));
+    },
+
     sucursalReal() {
       let s = String(this.sucursalSeleccionada).toUpperCase();
 
       if (this.checkTransportactics && !s.includes('TRANSPORTACTIC')) {
-        s = s.replace(' IMPO', '').replace(' EXPO', '').trim() + ' TRANSPORTACTICS';
+        s = sinTipoOperacion(s) + ' TRANSPORTACTICS';
       } else if (this.checkIntshipperts && !s.includes('INTSHIPPERT')) {
-        s = s.replace(' IMPO', '').replace(' EXPO', '').trim() + ' INTSHIPPERTS';
+        s = sinTipoOperacion(s) + ' INTSHIPPERTS';
       }
 
       return s;
@@ -998,6 +1055,88 @@ export default {
 
     agregarFilaManual() {
       this.filas.push(this.nuevaFila('', false));
+    },
+
+    // ==========================================
+    // SUCURSAL Y TIPO DE OPERACIÓN
+    // ==========================================
+    componerSucursalOrigen() {
+      const valor = componerSucursal(this.sucursalBase, this.tiposOperacion, this.esBaseMaritima) || null;
+      if (this.form.sucursal_origen !== valor) {
+        this.form.sucursal_origen = valor;
+      }
+    },
+
+    // Importación, exportación o las dos; siempre queda al menos una
+    alternarTipoOperacion(tipo) {
+      const actuales = this.tiposOperacion.includes(tipo)
+        ? this.tiposOperacion.filter(t => t !== tipo)
+        : this.tiposOperacion.concat(tipo);
+      if (actuales.length === 0) {
+        return;
+      }
+      this.tiposOperacion = ['IMPO', 'EXPO'].filter(t => actuales.includes(t));
+      this.componerSucursalOrigen();
+    },
+
+    // Cambia la referencia de un renglón manteniendo "Folios / pedimentos" igual que la tabla
+    reemplazarReferenciaFila(fila, nuevaRef) {
+      const textoNuevo = this.textoReferencia(nuevaRef);
+      const claveVieja = String(fila.referencia || '').trim().toUpperCase();
+      const lista = Array.isArray(this.form.referenciasObj) ? [...this.form.referenciasObj] : [];
+      const indice = claveVieja ? lista.findIndex(r => this.textoReferencia(r).toUpperCase() === claveVieja) : -1;
+
+      fila.referencia = textoNuevo;
+      if (fila._deReferencia && indice >= 0) {
+        lista.splice(indice, 1, nuevaRef);
+      } else {
+        // Renglón capturado a mano: ahora queda ligado a la referencia
+        fila._deReferencia = true;
+        lista.push(nuevaRef);
+      }
+      this.form.referenciasObj = lista;
+    },
+
+    // ¿Ya se desglosó? (algún renglón con operación o montos)
+    yaDesglosado() {
+      return this.filas.some(f => f.operacion_id || CAMPOS_NUMERICOS.some(c => this.aNumero(f[c]) !== 0));
+    },
+
+    // Referencia del Sheet elegida en el renglón: se vuelve a desglosar con la misma búsqueda de "Desglosar"
+    async seleccionarReferenciaFila(fila, opcion) {
+      if (!opcion || opcion.isTag) {
+        return;
+      }
+      const texto = this.textoReferencia(opcion);
+      const repetida = this.filas.some(f => f !== fila && String(f.referencia || '').trim().toUpperCase() === texto.toUpperCase());
+      if (repetida) {
+        Swal.fire('Referencia repetida', `"${texto}" ya está en el desglose.`, 'warning');
+        return;
+      }
+      const desglosado = this.yaDesglosado();
+      this.reemplazarReferenciaFila(fila, opcion);
+      if (desglosado) {
+        await this.$nextTick();
+        this.buscarYRecalcularPedimento();
+      }
+    },
+
+    // Texto libre (Enter): concepto sin operación (anticipo, garantías…) o folio escrito a mano
+    referenciaManualFila(fila, texto) {
+      const limpio = String(texto || '').trim();
+      if (!limpio) {
+        return;
+      }
+      const repetida = this.filas.some(f => f !== fila && String(f.referencia || '').trim().toUpperCase() === limpio.toUpperCase());
+      if (repetida) {
+        Swal.fire('Referencia repetida', `"${limpio}" ya está en el desglose.`, 'warning');
+        return;
+      }
+      if (fila._deReferencia) {
+        this.reemplazarReferenciaFila(fila, { label: limpio, folio: limpio, pedimento: limpio });
+      } else {
+        fila.referencia = limpio;
+      }
     },
 
     eliminarFila(index) {
@@ -1788,6 +1927,56 @@ export default {
 }
 </script>
 <style scoped>
+/* Tipo de operación (Importación / Exportación) */
+.chip-tipo {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: #4b5563;
+  font-size: 0.85rem;
+  font-weight: 800;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+.chip-tipo:hover {
+  border-color: #00C09F;
+}
+.chip-tipo--activo {
+  background: #00C09F;
+  border-color: #00C09F;
+  color: #fff;
+}
+
+/* Select de referencia en la tabla del desglose */
+.espacio-select-abierto {
+  padding-bottom: 20rem;
+}
+.multiselect-referencia {
+  min-width: 260px;
+}
+.multiselect-referencia ::v-deep .multiselect__tags {
+  min-height: 42px;
+  border-color: #d1d5db;
+  border-radius: 0.375rem;
+  font-weight: 700;
+}
+.multiselect-referencia ::v-deep .multiselect__single,
+.multiselect-referencia ::v-deep .multiselect__input {
+  font-weight: 700;
+  color: #1f2937;
+}
+.multiselect-referencia ::v-deep .multiselect__content-wrapper {
+  min-width: 420px;
+  z-index: 60;
+}
+.multiselect-referencia ::v-deep .multiselect__option--highlight {
+  background-color: #00C09F;
+}
+
 input[type=number]::-webkit-inner-spin-button,
 input[type=number]::-webkit-outer-spin-button {
     -webkit-appearance: none;

@@ -325,7 +325,7 @@ class IngresoConciliadoController extends Controller
             return response()->json([]);
         }
 
-        $sucursalLimpia = trim(str_replace(['TRANSPORTACTICS', 'INTSHIPPERTS'], '', $sucursalRaw));
+        $sucursalLimpia = trim(str_replace(['TRANSPORTACTICS', 'INTSHIPPERTS', 'IMPO/EXPO'], '', $sucursalRaw));
         $ciudadBase = trim(explode(' ', $sucursalLimpia)[0]); 
         $esManzanillo = str_contains($sucursalRaw, 'MANZANILLO') || str_contains($sucursalRaw, 'INTSHIPPERT');
 
@@ -365,6 +365,11 @@ class IngresoConciliadoController extends Controller
 
         if (!$responseBody) {
             return response()->json(['error' => "No se encontró una pestaña válida para '{$sucursalRaw}'."], 404);
+        }
+
+        // Importación y exportación juntas: se leen las pestañas IMPO y EXPO
+        if (!$esManzanillo && $this->esSucursalImpoExpo($sucursalRaw)) {
+            $responseBody = $this->unirPestanasImpoExpo($sheetId, $ciudadBase, $responseBody);
         }
 
         $stream = fopen('php://memory', 'r+');
@@ -533,17 +538,6 @@ class IngresoConciliadoController extends Controller
                 $pedimentoBlock = $folioTRBlock;
             }
 
-            if (empty($pedimentoBlock)) {
-                foreach ($bloque as $colsBloque) {
-                    foreach ($colsBloque as $celdaBloque) {
-                        if (preg_match('/(?:\b(\d{4})\s*[-\/ ]\s*)?\b(\d{7})\b/', (string) $celdaBloque, $mPed)) {
-                            $pedimentoBlock = !empty($mPed[1]) ? $mPed[1] . '-' . $mPed[2] : $mPed[2];
-                            break 2;
-                        }
-                    }
-                }
-            }
-
             if (empty($pedimentoBlock) && !empty($facturaSCBlock)) {
                 $pedimentoBlock = $facturaSCBlock;
             }
@@ -676,6 +670,184 @@ class IngresoConciliadoController extends Controller
 
         return response()->json($pedimentos);
     }
+
+    /** "NOGALES IMPO/EXPO" → true */
+    private function esSucursalImpoExpo(string $sucursal): bool
+    {
+        $s = strtoupper($sucursal);
+        return str_contains($s, 'IMPO') && str_contains($s, 'EXPO');
+    }
+
+    /**
+     * Junta las pestañas "CIUDAD IMPO" y "CIUDAD EXPO" del Sheet en un solo CSV.
+     * Si la sucursal no tiene las dos pestañas (p. ej. una sola pestaña por ciudad), regresa el CSV que ya se leyó.
+     * Del CSV de exportación se quitan sus encabezados (hasta la fila que dice PEDIMENTO).
+     */
+    private function unirPestanasImpoExpo(string $sheetId, string $ciudadBase, string $csvActual): string
+    {
+        $leer = function (string $pestana) use ($sheetId) {
+            try {
+                $url = "https://docs.google.com/spreadsheets/d/{$sheetId}/gviz/tq?tqx=out:csv&sheet=" . rawurlencode($pestana);
+                $res = Http::withoutVerifying()->timeout(15)->get($url);
+                if (!$res->successful()) {
+                    return null;
+                }
+                $body = $res->body();
+                $error = str_contains($body, 'google.visualization.Query')
+                    || str_contains($body, 'invalid_query')
+                    || str_contains($body, 'Invalid sheet name')
+                    || str_contains($body, '<html');
+                return (!$error && trim($body) !== '') ? $body : null;
+            } catch (\Throwable $e) {
+                Log::warning("[SHEET] No se pudo leer la pestaña {$pestana}: " . $e->getMessage());
+                return null;
+            }
+        };
+
+        $ciudad = strtoupper(trim($ciudadBase));
+        $impo = $leer("{$ciudad} IMPO");
+        $expo = $leer("{$ciudad} EXPO");
+
+        // gviz regresa la primera pestaña cuando el nombre no existe: si las dos son iguales, no hay pestañas separadas
+        if (!$impo || !$expo || md5($impo) === md5($expo)) {
+            return $csvActual;
+        }
+
+        $lineasExpo = preg_split("/\r\n|\n|\r/", rtrim($expo));
+        $inicio = 0;
+        foreach (array_slice($lineasExpo, 0, 6, true) as $i => $linea) {
+            if (stripos($linea, 'PEDIMENTO') !== false) {
+                $inicio = $i + 1;
+                break;
+            }
+        }
+
+        return rtrim($impo) . "\n" . implode("\n", array_slice($lineasExpo, $inicio));
+    }
+    
+    public function resolverPerfil(array $json, string $sucursalIngreso)
+    {
+        $sucursalUpper = $this->normalizar($sucursalIngreso);
+        // "NOGALES IMPO/EXPO": se usa la configuración de importación (si no existe, la de exportación)
+        $tipo = (str_contains($sucursalUpper, 'EXPO') && !str_contains($sucursalUpper, 'IMPO')) ? 'exportacion' : 'importacion';
+
+        $datosTipo = $json['tipos_operacion'][$tipo] ?? null;
+        if (!is_array($datosTipo)) {
+            // Si no existe el tipo, se intenta con el otro
+            $otroTipo = $tipo === 'importacion' ? 'exportacion' : 'importacion';
+            $datosTipo = $json['tipos_operacion'][$otroTipo] ?? [];
+            if (!empty($datosTipo)) {
+                $this->advertencias['tipo_operacion'] = "El cliente no tiene configuración de {$tipo}; se usó la de {$otroTipo}.";
+                $tipo = $otroTipo;
+            }
+        }
+
+        $campos = (array) ($json['campos'] ?? []);
+        $sucursales = (array) ($datosTipo['sucursales'] ?? []);
+        $razonSocialAlterna = null;
+
+        // Facturación a otra razón social
+        if (!empty($datosTipo['factura_a_otra_razon_social'])) {
+            foreach ((array) ($json['otras_razones_sociales'] ?? []) as $otra) {
+                $camposOtra = (array) ($otra['campos'] ?? []);
+                if (trim((string) ($camposOtra['cteRFC'] ?? '')) !== '') {
+                    $razonSocialAlterna = $otra['id'] ?? null;
+                    $campos = $camposOtra;
+                    if (!empty($otra['sucursales'])) {
+                        $sucursales = (array) $otra['sucursales'];
+                    }
+                    break;
+                }
+            }
+            if ($razonSocialAlterna === null) {
+                $this->advertencias['razon_social'] = 'El cliente está marcado para facturar a otra razón social, pero ninguna tiene RFC; se usó la principal.';
+            }
+        }
+
+        // Sucursal del endpoint que corresponde al ingreso ("Laredo y Reynosa", "Manzanillo y Veracruz", ...)
+        // Se busca primero en las sucursales elegidas (tipo u otra razón social), luego en las de la
+        // razón social principal y al final en las del otro tipo de operación.
+        $otroTipo = $tipo === 'importacion' ? 'exportacion' : 'importacion';
+        $listasSucursales = [
+            'elegida'           => $sucursales,
+            'principal'         => (array) ($datosTipo['sucursales'] ?? []),
+            'otro_tipo'         => (array) ($json['tipos_operacion'][$otroTipo]['sucursales'] ?? []),
+        ];
+
+        $sucursalJson = null;
+        $origenSucursal = null;
+        foreach ($listasSucursales as $origen => $lista) {
+            $sucursalJson = $this->buscarSucursalEndpoint($lista, $sucursalUpper);
+            if ($sucursalJson !== null) {
+                $origenSucursal = $origen;
+                break;
+            }
+        }
+
+        if ($origenSucursal === 'principal') {
+            $this->advertencias['sucursal'] = 'La otra razón social no tiene la sucursal; se usó el código de la razón social principal.';
+        } elseif ($origenSucursal === 'otro_tipo') {
+            $this->advertencias['sucursal'] = "La sucursal no está en {$tipo}; se usó la configurada en {$otroTipo}.";
+        }
+
+        if ($sucursalJson === null) {
+            $disponibles = [];
+            foreach ($listasSucursales as $origen => $lista) {
+                foreach ($lista as $c) {
+                    $disponibles[] = trim((string) ($c['sucursal'] ?? '')) . " ({$origen})";
+                }
+            }
+            $disponibles = array_values(array_unique(array_filter($disponibles)));
+
+            $this->errores['cteCODIGO'] = "El endpoint del cliente no tiene configurada la sucursal '{$sucursalIngreso}' para {$tipo}."
+                . (empty($disponibles) ? ' El endpoint no trae sucursales.' : ' Sucursales en el endpoint: ' . implode(', ', $disponibles) . '.');
+
+            Log::warning('[REP] Sucursal no encontrada en el endpoint', [
+                'empresa_id'  => $json['empresa_id'] ?? null,
+                'sucursal'    => $sucursalIngreso,
+                'tipo'        => $tipo,
+                'otra_razon'  => $razonSocialAlterna,
+                'disponibles' => $disponibles,
+            ]);
+            return null;
+        }
+
+        // Cuenta bancaria del cliente: la del tipo de operación o, si no es válida, la del otro tipo
+        $banco = $this->bancoOrdenante((array) ($datosTipo['bancos'] ?? []));
+        if ($banco === null) {
+            $otroTipo = $tipo === 'importacion' ? 'exportacion' : 'importacion';
+            $banco = $this->bancoOrdenante((array) ($json['tipos_operacion'][$otroTipo]['bancos'] ?? []));
+            if ($banco !== null) {
+                $this->advertencias['bancos'] = "La cuenta bancaria de {$tipo} no está identificada; se usó la de {$otroTipo} ({$banco['banco']} {$banco['cuenta']}).";
+            } else {
+                $this->advertencias['bancos'] = 'El cliente no tiene una cuenta bancaria identificada en el endpoint; se omiten las líneas de banco.';
+            }
+        }
+
+        $perfil = [
+            'empresa_id'          => $json['empresa_id'] ?? null,
+            'tipo'                => $tipo,
+            'campos'              => $campos,
+            'datos_tipo'          => $datosTipo,
+            'sucursal'            => $sucursalJson,
+            'sucursales'          => $sucursales,
+            'banco_ordenante'     => $banco,
+            'razon_social_alterna' => $razonSocialAlterna,
+        ];
+
+        $this->resumen['perfil'] = [
+            'empresa_id'    => $perfil['empresa_id'],
+            'razon_social'  => $campos['cteRAZONSOCIAL'] ?? '',
+            'rfc'           => $campos['cteRFC'] ?? '',
+            'tipo'          => $tipo,
+            'sucursal'      => $sucursalJson['sucursal'] ?? '',
+            'cte_codigo'    => $sucursalJson['cteCodigo'] ?? '',
+            'otra_razon'    => $razonSocialAlterna,
+        ];
+
+        return $perfil;
+    }
+
     public function buscarEnSheet(Request $request)
     {
         $terminosCrudos = (array) $request->input('pedimentos', []);
@@ -688,7 +860,7 @@ class IngresoConciliadoController extends Controller
             return strtoupper(str_replace([' ', '_', '-'], '', trim((string) $t)));
         }, $tiposComprobante);
 
-        $sucursalLimpia = trim(str_replace(['TRANSPORTACTICS', 'INTSHIPPERTS', 'IMPO', 'EXPO'], '', $sucursalBuscada));
+        $sucursalLimpia = trim(str_replace(['TRANSPORTACTICS', 'INTSHIPPERTS', 'IMPO', 'EXPO', '/'], '', $sucursalBuscada));
         $ciudadBase = trim(explode(' ', $sucursalLimpia)[0]);
 
         $terminosBuscados = [];
@@ -746,7 +918,8 @@ class IngresoConciliadoController extends Controller
 
         $esManzanillo = str_contains($sucursalBuscada, 'MANZANILLO');
         $isTransportacticsGlobal = str_contains($sucursalBuscada, 'TRANSPORTACTICS');
-        $esExpoSucursal = str_contains($sucursalBuscada, 'EXPO');
+        // "NOGALES IMPO/EXPO" (importación y exportación juntas): se busca primero importación y si no, exportación
+        $esExpoSucursal = str_contains($sucursalBuscada, 'EXPO') && !str_contains($sucursalBuscada, 'IMPO');
 
         if ($esManzanillo) {
             $spreadsheetId = app()->environment('production') ? '18-5okzV-vw35V0Ugjn5KjNcWgHyZ9Qfc6pf5w4VU-2I' : '1zHUYpViLZyu_KPkNCUEx37WjoK0lVt7F0bC1B9Jo8s0';
@@ -784,6 +957,11 @@ class IngresoConciliadoController extends Controller
 
         if (!$responseBody) {
             return response()->json(['error' => "No se encontró una pestaña válida para '{$sucursalBuscada}' en Google Sheets."], 404);
+        }
+
+        // Importación y exportación juntas: se leen las pestañas IMPO y EXPO
+        if (!$esManzanillo && $this->esSucursalImpoExpo($sucursalBuscada)) {
+            $responseBody = $this->unirPestanasImpoExpo($spreadsheetId, $ciudadBase, $responseBody);
         }
 
         try {
@@ -1249,6 +1427,9 @@ class IngresoConciliadoController extends Controller
                                 // 2) si no trae folio, la Serie del XML debe ser de Manzanillo (ZLO...).
                                 // Así se descartan XML de proveedores (naviera, flete, etc.) que traen el pedimento en el nombre.
                                 $respaldoXml = null;
+                                // XML de honorarios de la agencia con otro folio (p. ej. el Sheet dice ZLO8057 y la factura es ZLO8027)
+                                $xmlAgenciaOtroFolio = null;
+                                $archivoAgenciaOtroFolio = '';
 
                                 foreach ($candidatos as $archivo) {
                                     $urlCandidate = $archivo['url']['normal'] ?? null;
@@ -1265,11 +1446,27 @@ class IngresoConciliadoController extends Controller
                                     $serieDelXml = strtoupper((string) ($resXml['serie'] ?? ''));
                                     $esSerieZlo = $serieDelXml !== '' && (str_starts_with($serieDelXml, 'ZLO') || str_starts_with($serieDelXml, 'MANZ'));
 
+                                    // Factura de la agencia: archivo de honorarios (SC), serie ZLO o nombre ZLO####.xml.
+                                    // Los XML de proveedores (tipo PROVEEDORES: SSA, navieras, fletes) nunca cuentan.
+                                    $tipoPivotXml = strtolower($archivo['pivot']['type'] ?? '');
+                                    $nombreXml = strtoupper($archivo['name'] ?? '');
+                                    $esXmlAgencia = in_array($tipoPivotXml, ['sc', 'honorarios-sc', 'factura-sc', 'exportacion-sc', 'sc-expo', 'fac-expo'], true)
+                                        || $esSerieZlo
+                                        || preg_match('/^ZLO\d+/', $nombreXml) === 1;
+
                                     if ($folioFacturaZlo !== '') {
                                         if ($folioDelXml === $folioFacturaZlo) {
                                             $respaldoXml = $resXml;
                                             break;
                                         }
+
+                                        // Folio distinto al del Sheet: se guarda por si no aparece el exacto
+                                        if ($esXmlAgencia && $xmlAgenciaOtroFolio === null) {
+                                            $xmlAgenciaOtroFolio = $resXml;
+                                            $archivoAgenciaOtroFolio = $archivo['name'] ?? '';
+                                            continue;
+                                        }
+
                                         Log::info('[ZLO CFDI] XML descartado: el folio no coincide con la referencia', [
                                             'archivo'     => $archivo['name'] ?? '',
                                             'folio_xml'   => $resXml['folio'] ?? null,
@@ -1279,16 +1476,27 @@ class IngresoConciliadoController extends Controller
                                         continue;
                                     }
 
-                                    if ($esSerieZlo) {
+                                    if ($esSerieZlo || $esXmlAgencia) {
                                         $respaldoXml = $resXml;
                                         break;
                                     }
 
-                                    Log::info('[ZLO CFDI] XML descartado: la serie no es de Manzanillo', [
+                                    Log::info('[ZLO CFDI] XML descartado: no es la factura de la agencia', [
                                         'archivo'   => $archivo['name'] ?? '',
                                         'folio_xml' => $resXml['folio'] ?? null,
                                         'serie_xml' => $serieDelXml,
                                     ]);
+                                }
+
+                                // No hubo XML con el folio del Sheet: se usa la factura de la agencia que sí está en la operación
+                                if (!$respaldoXml && $xmlAgenciaOtroFolio) {
+                                    Log::warning('[ZLO CFDI] El folio del Sheet no coincide con la factura de la operación; se usa la del XML', [
+                                        'idOp'        => $idOp,
+                                        'archivo'     => $archivoAgenciaOtroFolio,
+                                        'folio_sheet' => $folioFacturaZlo,
+                                        'folio_xml'   => $xmlAgenciaOtroFolio['folio'] ?? null,
+                                    ]);
+                                    $respaldoXml = $xmlAgenciaOtroFolio;
                                 }
 
                                 if ($respaldoXml) {
@@ -2024,13 +2232,6 @@ class IngresoConciliadoController extends Controller
             return response()->json(['error' => 'Error interno: ' . $e->getMessage()], 500);
         }
     }
-
-    /**
-     * Folio de la factura de honorarios de una operación. La referencia puede ser el folio o el pedimento:
-     * 1. El folio que mandó el modal (viene de la columna I del Sheet).
-     * 2. El folio con que ya se registró antes esa misma operación (mismo pedimento).
-     * 3. Un segmento de la referencia que no sea pedimento (7 dígitos) ni patente (4 dígitos antes del pedimento).
-     */
 
     /**
      * Folio de la factura de honorarios de una operación. La referencia puede ser el folio o el pedimento:

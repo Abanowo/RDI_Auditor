@@ -68,11 +68,21 @@
             <div class="fila-datos-ingreso">
               <div class="fila-datos-ingreso__sucursal">
                 <label class="campo-etiqueta">Sucursal origen</label>
-                <multiselect v-model="encabezado.sucursal_opcion" :options="sucursalesDisponibles"
+                <multiselect v-model="encabezado.sucursal_base" :options="basesDisponibles"
                   :show-labels="false" :allow-empty="false" :disabled="bloqueado || honorariosBloqueados"
                   :loading="cargandoSucursales" placeholder="Seleccione..." class="multiselect-compacto"
                   :title="honorariosBloqueados ? 'Complemento timbrado: no se puede cambiar la sucursal' : ''">
                 </multiselect>
+                <!-- Tipo de operación: uno o los dos (marítimas y servicios no llevan tipo) -->
+                <div v-if="encabezado.sucursal_base && !esBaseMaritima && !encabezado.servicio" class="mt-2 flex flex-wrap gap-2">
+                  <button v-for="tipoOp in tiposOperacionDisponibles" :key="'tipo-' + tipoOp.value" type="button"
+                    class="chip-tipo" :class="{ 'chip-tipo--activo': encabezado.tipos_operacion.includes(tipoOp.value) }"
+                    :disabled="bloqueado || honorariosBloqueados" @click="alternarTipoOperacion(tipoOp.value)">
+                    {{ tipoOp.label }}
+                  </button>
+                </div>
+                <p v-else-if="encabezado.sucursal_base && esBaseMaritima && !encabezado.servicio"
+                  class="mt-1.5 text-sm font-bold text-gray-500">Marítima: solo importación</p>
               </div>
               <div class="fila-datos-ingreso__fecha">
                 <label class="campo-etiqueta">Fecha de depósito</label>
@@ -124,7 +134,7 @@
                     <svg v-else class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"></path>
                     </svg>
-                    <span>{{ agregandoReferencias ? `Buscando ${progresoReferencias.hechas}/${progresoReferencias.total}` : 'Agregar' }}</span>
+                    <span>{{ agregandoReferencias ? `Buscando ${progresoReferencias.total}…` : 'Agregar' }}</span>
                     <span v-if="referenciasNuevas.length && !agregandoReferencias" class="boton-agregar__contador">{{ referenciasNuevas.length }}</span>
                   </button>
                 </div>
@@ -718,6 +728,7 @@ import Swal from 'sweetalert2';
 import Multiselect from 'vue-multiselect';
 import 'vue-multiselect/dist/vue-multiselect.min.css';
 import { filtrarBancos } from '../../utils/bancosPorSucursal';
+import { TIPOS_OPERACION, basesSucursal, componerSucursal, partirSucursal, sinTipoOperacion } from '../../utils/sucursalOperacion';
 
 // Columnas visibles por tipo de ingreso. "campoIngreso" indica la columna equivalente en ingresos_conciliados.
 const CONCEPTOS_POR_TIPO = {
@@ -780,7 +791,8 @@ const ESTATUS_PAGO = [
   { value: 'PAGADO POR ANT', label: 'Pagado por ANT' }
 ];
 
-const SERVICIOS = ['TRANSPORTACTICS', 'INTSHIPPERTS'];
+// Marítimas (solo importación) por si el catálogo aún no carga
+const SUCURSALES_MARITIMAS = ['MANZANILLO', 'ALTAMIRA', 'VERACRUZ', 'ENSENADA'];
 
 // Búsquedas en buscar-sheet que corren al mismo tiempo al agregar varias referencias
 const BUSQUEDAS_SIMULTANEAS = 4;
@@ -844,7 +856,8 @@ export default {
       sucursalesCargadas: [],
       cargandoSucursales: false,
       encabezado: {
-        sucursal_opcion: null, // "NOGALES IMPO", "MANZANILLO"... (mismas opciones que el registro)
+        sucursal_base: null,       // ciudad: "NOGALES", "MANZANILLO"...
+        tipos_operacion: ['IMPO'], // IMPO, EXPO o los dos (se guarda "NOGALES IMPO/EXPO")
         servicio: '',          // TRANSPORTACTICS / INTSHIPPERTS (se conserva al cambiar de sucursal)
         fecha: null,
         banco_receptor: null,
@@ -861,6 +874,7 @@ export default {
       referenciasNuevas: [],
       agregandoReferencias: false,
       progresoReferencias: { hechas: 0, total: 0 },
+      tiposOperacionDisponibles: TIPOS_OPERACION,
       leyendoMetodoPago: false
     };
   },
@@ -1013,24 +1027,27 @@ export default {
       const origen = (this.opcionesSucursal && this.opcionesSucursal.length) ? this.opcionesSucursal : this.sucursalesCargadas;
       return (origen || []).map(s => String(s).toUpperCase().trim()).filter(Boolean);
     },
-    // Mismas opciones que el registro de ingresos (sucursal + tipo de operación en un solo select)
-    sucursalesDisponibles() {
-      const lista = this.listaSucursales.slice();
-      if (this.encabezado.sucursal_opcion) {
-        lista.push(this.encabezado.sucursal_opcion);
-      }
-      return [...new Set(lista)];
+    catalogoSucursales() {
+      return basesSucursal(this.listaSucursales);
     },
-    // Sucursal como se guarda: "NOGALES IMPO", "MANZANILLO", "NOGALES TRANSPORTACTICS", "MANZANILLO INTSHIPPERTS"
+    // Ciudades (sin IMPO / EXPO); siempre incluye la del ingreso
+    basesDisponibles() {
+      const lista = this.catalogoSucursales.bases.slice();
+      if (this.encabezado.sucursal_base && !lista.includes(this.encabezado.sucursal_base)) {
+        lista.push(this.encabezado.sucursal_base);
+      }
+      return lista;
+    },
+    esBaseMaritima() {
+      const base = this.encabezado.sucursal_base;
+      return !!base && (this.catalogoSucursales.maritimas.has(base) || SUCURSALES_MARITIMAS.includes(base));
+    },
+    // Sucursal como se guarda: "NOGALES IMPO", "NOGALES IMPO/EXPO", "MANZANILLO", "NOGALES TRANSPORTACTICS"…
     sucursalEncabezado() {
-      const opcion = String(this.encabezado.sucursal_opcion || '').toUpperCase().trim();
-      if (!opcion) {
+      if (!this.encabezado.sucursal_base) {
         return this.ingreso ? String(this.ingreso.sucursal_origen || '') : '';
       }
-      if (this.encabezado.servicio) {
-        return `${this.partirSucursal(opcion).base} ${this.encabezado.servicio}`;
-      }
-      return opcion;
+      return componerSucursal(this.encabezado.sucursal_base, this.encabezado.tipos_operacion, this.esBaseMaritima, this.encabezado.servicio);
     },
     // ¿La nueva sucursal usa otras columnas? (p. ej. de Nogales a Manzanillo)
     cambiaTipoDesglose() {
@@ -1522,9 +1539,9 @@ export default {
     sucursalBusqueda() {
       let s = String(this.ingreso.sucursal_origen || '').toUpperCase();
       if (this.tipo === 'transportactics' && !s.includes('TRANSPORTACTIC')) {
-        s = s.replace(' IMPO', '').replace(' EXPO', '').trim() + ' TRANSPORTACTICS';
+        s = sinTipoOperacion(s) + ' TRANSPORTACTICS';
       } else if (this.tipo === 'intshipperts' && !s.includes('INTSHIPPERT')) {
-        s = s.replace(' IMPO', '').replace(' EXPO', '').trim() + ' INTSHIPPERTS';
+        s = sinTipoOperacion(s) + ' INTSHIPPERTS';
       }
       return s;
     },
@@ -1601,6 +1618,13 @@ export default {
           ? fuente.honorarios
           : (fuente.monto_cfdi !== undefined ? fuente.monto_cfdi : fuente.honorarios);
         fila.monto_cfdi = this.redondear(this.aNumero(honorarios));
+      }
+
+      // LLC en dólares: buscar-sheet lo regresa como "llc_usd"; en el desglose la columna es "monto_llc_usd"
+      const llcUsd = [fuente.monto_llc_usd, fuente.llc_usd, fuente.llcUsd]
+        .find(v => v !== undefined && v !== null && v !== '');
+      if (llcUsd !== undefined) {
+        fila.monto_llc_usd = this.redondear(this.aNumero(llcUsd));
       }
 
       CAMPOS_TEXTO.forEach(campo => {
@@ -1856,18 +1880,12 @@ export default {
         this.clientesLocales.push(cliente);
       }
 
-      // Opción del select: la sucursal tal cual; en Transportactics / Intshipperts, la opción de su ciudad
-      const partes = this.partirSucursal(i.sucursal_origen);
-      let sucursalOpcion = String(i.sucursal_origen || '').toUpperCase().trim() || null;
-      if (partes.servicio) {
-        const opciones = this.listaSucursales;
-        sucursalOpcion = opciones.find(o => this.partirSucursal(o).base === partes.base && !o.includes('EXPO'))
-          || opciones.find(o => this.partirSucursal(o).base === partes.base)
-          || partes.base;
-      }
+      // "NOGALES IMPO/EXPO" → ciudad NOGALES + tipos IMPO y EXPO
+      const partes = partirSucursal(i.sucursal_origen);
 
       this.encabezado = {
-        sucursal_opcion: sucursalOpcion,
+        sucursal_base: partes.base || null,
+        tipos_operacion: partes.tipos.length ? partes.tipos : ['IMPO'],
         servicio: partes.servicio,
         fecha: i.fecha ? String(i.fecha).substring(0, 10) : null,
         banco_receptor: i.banco_receptor || null,
@@ -1909,22 +1927,15 @@ export default {
       return salida;
     },
 
-    // "NOGALES IMPO" → { base: 'NOGALES', tipo: 'IMPO', servicio: '' }; "MANZANILLO INTSHIPPERTS" → servicio INTSHIPPERTS
-    partirSucursal(valor) {
-      const texto = String(valor || '').toUpperCase().replace(/\s+/g, ' ').trim();
-      let servicio = '';
-      SERVICIOS.forEach(svc => {
-        if (texto.includes(svc.substring(0, 12))) {
-          servicio = svc;
-        }
-      });
-      const tipoMatch = texto.match(/\b(IMPO|EXPO)\b/);
-      const base = texto
-        .replace(/\b(IMPO|EXPO)\b/g, '')
-        .replace(/TRANSPORTACTICS?|INTSHIPPERTS?/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      return { base, tipo: tipoMatch ? tipoMatch[1] : '', servicio };
+    // Importación, exportación o las dos; siempre queda al menos una
+    alternarTipoOperacion(tipo) {
+      const actuales = this.encabezado.tipos_operacion.includes(tipo)
+        ? this.encabezado.tipos_operacion.filter(t => t !== tipo)
+        : this.encabezado.tipos_operacion.concat(tipo);
+      if (actuales.length === 0) {
+        return;
+      }
+      this.encabezado.tipos_operacion = ['IMPO', 'EXPO'].filter(t => actuales.includes(t));
     },
 
     // Misma regla que detectarTipoDesglose() del controlador
@@ -2044,19 +2055,19 @@ export default {
 
       if (pendientes.length) {
         this.agregandoReferencias = true;
+        this.progresoReferencias = { hechas: 0, total: pendientes.length };
         try {
-          // Varias búsquedas al mismo tiempo (máximo BUSQUEDAS_SIMULTANEAS para no saturar buscar-sheet)
-          let siguiente = 0;
-          this.progresoReferencias = { hechas: 0, total: pendientes.length };
-          const trabajador = async () => {
-            while (siguiente < pendientes.length) {
-              const { fila, opcion } = pendientes[siguiente++];
-              await this.seleccionarReferencia(fila, opcion);
-              this.progresoReferencias.hechas++;
+          if (pendientes.length === 1) {
+            await this.seleccionarReferencia(pendientes[0].fila, pendientes[0].opcion);
+          } else {
+            // Igual que en el registro de ingresos: una sola búsqueda con todas las referencias
+            const resuelto = await this.buscarReferenciasEnLote(pendientes);
+            if (!resuelto) {
+              // Si la búsqueda conjunta falla, se busca cada una por separado
+              await this.buscarReferenciasPorSeparado(pendientes);
             }
-          };
-          const cuantos = Math.min(BUSQUEDAS_SIMULTANEAS, pendientes.length);
-          await Promise.all(Array.from({ length: cuantos }, trabajador));
+          }
+          this.progresoReferencias.hechas = pendientes.length;
         } finally {
           this.agregandoReferencias = false;
         }
@@ -2076,6 +2087,137 @@ export default {
           showConfirmButton: false
         });
       }
+    },
+
+    // Una búsqueda en buscar-sheet con todas las referencias; cada operación se reparte a su renglón.
+    // Regresa false si la búsqueda falla (para buscarlas por separado).
+    async buscarReferenciasEnLote(pendientes) {
+      pendientes.forEach(({ fila }) => {
+        fila._buscando = true;
+        fila._infoSheet = 'Buscando…';
+        fila._infoSheetError = false;
+      });
+
+      let datos;
+      try {
+        const response = await axios.post('/ingresos-conciliados/buscar-sheet', {
+          pedimentos: [...new Set(pendientes.map(p => this.terminoBusqueda(p.opcion)).filter(Boolean))],
+          sucursal: this.sucursalBusqueda(),
+          tipo_comprobante: ['CFDI', 'NOTA CARGO'],
+          ingreso_id: this.ingreso.id,
+          cliente: this.ingreso.cliente_nombre || null
+        });
+        datos = response.data || {};
+      } catch (error) {
+        console.error('Falló la búsqueda conjunta; se buscará cada referencia por separado', error);
+        pendientes.forEach(({ fila }) => {
+          fila._buscando = false;
+          fila._infoSheet = '';
+        });
+        return false;
+      }
+
+      const operaciones = Array.isArray(datos.operaciones) ? datos.operaciones : [];
+      const usadas = new Set();
+      const soloVincular = this.soloVincularReferencia();
+
+      this.registrarDocumentos(datos.facturas_honorarios, datos.notas_cargo);
+      const metodoXml = String(datos.metodo_pago || '').toUpperCase().trim();
+      if (metodoXml === 'PPD' || (metodoXml === 'PUE' && this.encabezado.metodo_pago !== 'PPD')) {
+        this.encabezado.metodo_pago = metodoXml;
+      }
+
+      pendientes.forEach(({ fila, opcion }) => {
+        const op = this.operacionDeReferencia(opcion, operaciones, usadas);
+        if (op) {
+          usadas.add(op);
+          fila.operacion_id = op.id || null;
+          fila.operacion_type = op.id && op.type ? op.type : 'GENERICO';
+          fila.pedimento = op.pedimento || opcion.pedimento || '';
+          fila.folio_factura = this.folioDeResultado(op, {}, opcion);
+          if (!soloVincular) {
+            this.llenarMontos(fila, op, false);
+          }
+        } else {
+          fila.pedimento = opcion.pedimento || '';
+          fila.folio_factura = this.folioDeResultado(null, {}, opcion);
+        }
+        this.asignarFacturado(fila);
+
+        const partes = [op && fila.operacion_id ? 'Operación vinculada' : 'No se encontró la operación en el sistema'];
+        if (!fila.folio_factura) {
+          partes.push('sin folio de factura');
+        }
+        fila._infoSheetError = !fila.operacion_id || !fila.folio_factura;
+        fila._infoSheet = partes.join(' · ') + '.';
+        fila._buscando = false;
+      });
+
+      if (!soloVincular) {
+        this.limitarFacturaAPendiente(pendientes.map(p => p.fila));
+        this.sincronizarDepositoConDesglose();
+      }
+      return true;
+    },
+
+    async buscarReferenciasPorSeparado(pendientes) {
+      let siguiente = 0;
+      const trabajador = async () => {
+        while (siguiente < pendientes.length) {
+          const { fila, opcion } = pendientes[siguiente++];
+          await this.seleccionarReferencia(fila, opcion);
+          this.progresoReferencias.hechas++;
+        }
+      };
+      const cuantos = Math.min(BUSQUEDAS_SIMULTANEAS, pendientes.length);
+      await Promise.all(Array.from({ length: cuantos }, trabajador));
+    },
+
+    // Operación de la búsqueda que corresponde a una referencia (por pedimento o por folio)
+    operacionDeReferencia(opcion, operaciones, usadas) {
+      const digitos = v => String(v || '').replace(/\D/g, '');
+      const termino = digitos(this.terminoBusqueda(opcion));
+      const etiqueta = String(opcion.label || '').toUpperCase();
+      const folioOpcion = this.claveFolio(opcion.folio_sc);
+
+      const candidatas = operaciones.filter(o => o && !usadas.has(o));
+      return candidatas.find(o => termino.length >= 6 && digitos(o.pedimento).endsWith(termino))
+        || candidatas.find(o => {
+          const ped = (String(o.pedimento || '').match(/\d{7}/) || [])[0];
+          return ped && etiqueta.includes(ped);
+        })
+        || candidatas.find(o => {
+          const folioOp = this.claveFolio(o.folio_factura || o.folio);
+          return folioOp && folioOp.length !== 7 && (folioOp === termino.replace(/^0+/, '') || folioOp === folioOpcion);
+        })
+        || null;
+    },
+
+    // Una factura se abona una sola vez: lo que se agregue no pasa de lo pendiente del folio
+    limitarFacturaAPendiente(filasNuevas) {
+      const campo = this.campoFactura;
+      const nuevas = new Set(filasNuevas);
+      const usado = {};
+      this.filas.filter(f => !nuevas.has(f)).forEach(f => {
+        const clave = this.claveFolio(f.folio_factura);
+        if (clave) {
+          usado[clave] = (usado[clave] || 0) + this.aNumero(f[campo]);
+        }
+      });
+      filasNuevas.forEach(fila => {
+        const clave = this.claveFolio(fila.folio_factura);
+        const doc = clave ? this.documentosFactura[clave] : null;
+        if (!doc) {
+          return;
+        }
+        const pendiente = Math.max(0, this.aNumero(doc.total_facturado) - this.aNumero(doc.pagado_previo) - (usado[clave] || 0));
+        const monto = this.redondear(Math.min(this.aNumero(fila[campo]), pendiente));
+        fila[campo] = monto;
+        if (this.tipo === 'transportactics') {
+          fila.monto_cfdi = monto;
+        }
+        usado[clave] = (usado[clave] || 0) + monto;
+      });
     },
 
     // Columna de factura bloqueada por complemento timbrado
@@ -2409,6 +2551,30 @@ export default {
   background: #FEF3C7;
   color: #B45309;
   font-weight: 700;
+}
+.chip-tipo {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 12px;
+  border-radius: 9999px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: #4b5563;
+  font-size: 0.85rem;
+  font-weight: 800;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+.chip-tipo:hover:not(:disabled) {
+  border-color: #00C09F;
+}
+.chip-tipo--activo {
+  background: #00C09F;
+  border-color: #00C09F;
+  color: #fff;
+}
+.chip-tipo:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 .etiqueta-servicio {
   padding: 2px 10px;

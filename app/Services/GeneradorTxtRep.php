@@ -879,6 +879,11 @@ class GeneradorTxtRep
             $claveSat = strlen($clabe) === 18 ? substr($clabe, 0, 3) : $this->claveBancoPorNombre($bancoReceptor);
         }
 
+        if (trim((string) $bancoReceptor) === '') {
+            $this->errores['encBANCOALIAS'] = 'El ingreso no tiene banco receptor. Edítalo, selecciona el banco y vuelve a generar el REP.';
+            return [];
+        }
+
         $alias = trim((string) ($datos['alias'] ?? ''));
         if ($alias === '') {
             $alias = trim((string) ($catalogo['alias'] ?? ''));
