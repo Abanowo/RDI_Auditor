@@ -17,6 +17,7 @@ use App\Services\CatalogoCotizador;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
@@ -31,16 +32,8 @@ class CotizacionController extends Controller
     protected $empresas;
 
     protected $camposEncabezado = [
-        'cliente',
-        'contacto',
-        'fecha',
-        'valida_hasta',
-        'puerto',
-        'tipo_operacion',
-        'producto',
-        'vendedor',
-        'tipo_cambio',
-        'empresa_id',
+        'cliente', 'contacto', 'fecha', 'valida_hasta', 'puerto',
+        'tipo_operacion', 'producto', 'vendedor', 'tipo_cambio', 'empresa_id',
     ];
 
     public function __construct(CotizacionCalculator $calc, EmpresasQuery $empresas)
@@ -164,16 +157,128 @@ class CotizacionController extends Controller
     /** Avisa al coordinador que hizo la cotización (o a comercialización) que el cliente respondió. */
     protected function avisarRespuesta(Cotizacion $cotizacion)
     {
-        $coordinador = $cotizacion->user_id ? User::find($cotizacion->user_id) : null;
-        $destino     = $coordinador && $coordinador->email
-            ? $coordinador->email
-            : strtolower((string) config('cotizador.empresa.email'));
+        $pidioCambios = !$cotizacion->aprobada && $cotizacion->cambios_solicitados_at;
+
+        // 1. Solicitud de cambios: WhatsApp PRIMERO, en cuanto el cliente la envía
+        //    (si el correo tarda o falla, el WhatsApp ya salió)
+        if ($pidioCambios) {
+            try {
+                app(\App\Services\WhatsAppNotificador::class)->cambiosSolicitados($cotizacion);
+            } catch (\Throwable $e) {
+                report($e);   // la solicitud del cliente ya quedó guardada aunque falle el WhatsApp
+            }
+        }
+
+        // 2. Correo al equipo terrestre o marítimo con copia fija (en desarrollo, al correo de pruebas)
+        $destinos = $this->correosRespuesta($cotizacion);
 
         try {
-            Mail::to($destino)->send(new \App\Mail\CotizacionRespuestaMail($cotizacion));
+            $correo = Mail::to($destinos['para']);
+            if ($destinos['cc']) {
+                $correo->cc($destinos['cc']);
+            }
+            $correo->send(new \App\Mail\CotizacionRespuestaMail($cotizacion, $this->pdfParaAdjuntar($cotizacion)));
         } catch (\Throwable $e) {
-            report($e);   // la respuesta del cliente ya quedó guardada aunque falle el aviso
+            report($e);   // la respuesta del cliente ya quedó guardada aunque falle el correo
         }
+    }
+
+    /**
+     * PDF de la cotización para adjuntarlo al aviso. Si no se puede generar (por ejemplo, falta dompdf),
+     * el correo sale sin adjunto en lugar de no salir.
+     */
+    protected function pdfParaAdjuntar(Cotizacion $cotizacion)
+    {
+        try {
+            $cotizacion->load('conceptos', 'terminos');
+
+            return $this->generarPdf($cotizacion)->output();
+        } catch (\Throwable $e) {
+            report($e);
+
+            return null;
+        }
+    }
+
+    /** Correo de pruebas para las respuestas del cliente mientras APP_ENV no sea "production" */
+    const CORREO_PRUEBAS = 'carlos.perez@intactics.com';
+
+    /** Sucursales de cada tipo de operación (según el "Puerto de entrada/salida" de la cotización) */
+    const SUCURSALES_TERRESTRE = ['NOGALES', 'TIJUANA', 'LAREDO', 'MEXICALI', 'REYNOSA'];
+    const SUCURSALES_MARITIMO  = ['MANZANILLO', 'VERACRUZ', 'ENSENADA', 'ALTAMIRA'];
+
+    /** Destinatarios (Para) de las respuestas del cliente, por tipo de operación */
+    const CORREOS_TERRESTRE = [
+        'felipe.villarreal@intactics.com',
+        'jesus.salcido@intactics.com',
+        'oscar.sandovalr@intactics.com',
+        'mirna.lopez@intactics.com',
+        'sonia.gomez@intactics.com',
+        'erika.montoya@intactics.com',
+    ];
+    const CORREOS_MARITIMO = [
+        'leonardo.gonzalez@intactics.com',
+        'paulina.montoya@intactics.com',
+        'erika.montoya@intactics.com',
+        'cecilia.lopez@intactics.com',
+        'mirna.lopez@intactics.com',
+    ];
+
+    /** Siempre en copia (CC) */
+    const CORREOS_COPIA = [
+        'oscar.sandoval@intactics.com',
+        'fernando.bojorquez@intactics.com',
+        'ricardo.olivera@intactics.com',
+        'loreli.corella@intactics.com',
+        'sayda.leyva@intactics.com',
+    ];
+
+    /**
+     * A quién le llega el correo cuando el cliente aprueba o solicita cambios.
+     *  - Desarrollo: solo al correo de pruebas, sin copias.
+     *  - Producción: Para = equipo terrestre o marítimo según la sucursal; CC = CORREOS_COPIA.
+     *    Si la sucursal no es de ninguna de las dos listas, va a los dos equipos.
+     *
+     * @return array ['para' => [...], 'cc' => [...]]
+     */
+    protected function correosRespuesta(Cotizacion $cotizacion)
+    {
+        if (!app()->environment('production')) {
+            return ['para' => [self::CORREO_PRUEBAS], 'cc' => []];
+        }
+
+        switch ($this->tipoOperacionSucursal($cotizacion->puerto)) {
+            case 'terrestre':
+                $para = self::CORREOS_TERRESTRE;
+                break;
+            case 'maritimo':
+                $para = self::CORREOS_MARITIMO;
+                break;
+            default:
+                $para = array_merge(self::CORREOS_TERRESTRE, self::CORREOS_MARITIMO);
+        }
+        $para = array_values(array_unique($para));
+
+        // Quien ya va en "Para" no se repite en copia
+        $cc = array_values(array_diff(array_unique(self::CORREOS_COPIA), $para));
+
+        return ['para' => $para, 'cc' => $cc];
+    }
+
+    /** "Nogales", "NOGALES", "Nuevo Laredo"… → terrestre | maritimo | null */
+    protected function tipoOperacionSucursal($puerto)
+    {
+        $texto = strtoupper(\Illuminate\Support\Str::ascii((string) $puerto));
+
+        foreach (['terrestre' => self::SUCURSALES_TERRESTRE, 'maritimo' => self::SUCURSALES_MARITIMO] as $tipo => $sucursales) {
+            foreach ($sucursales as $sucursal) {
+                if ($sucursal !== '' && strpos($texto, $sucursal) !== false) {
+                    return $tipo;
+                }
+            }
+        }
+
+        return null;
     }
 
     /* ------------------------------------------------------------------ *
@@ -262,9 +367,7 @@ class CotizacionController extends Controller
             $estado  = 'sin_iniciar';
             if ($cot && $cot->aprobada) {
                 $estado = $estados->contains('rechazada') ? 'rechazada'
-                    : ($estados->every(function ($x) {
-                        return $x === 'aprobada';
-                    }) ? 'autorizada' : 'pendiente');
+                    : ($estados->every(function ($x) { return $x === 'aprobada'; }) ? 'autorizada' : 'pendiente');
             }
 
             $e['folio']        = $cot ? $cot->folio : null;
@@ -714,9 +817,27 @@ class CotizacionController extends Controller
         }
 
         $cotizacion->enviada_at = now();
+
+        // El cliente había solicitado cambios: con este envío (ya con los ajustes) se le vuelve a pedir
+        // la aprobación. Su enlace nuevo muestra otra vez "Aprobar / Solicitar cambios".
+        $reenvioConAjustes = !$cotizacion->aprobada && $cotizacion->cambios_solicitados_at;
+        if ($reenvioConAjustes) {
+            Log::info('Cotización ' . $cotizacion->folio . ': reenviada con ajustes. Solicitud anterior de '
+                . $cotizacion->aprobada_por . ' (' . $cotizacion->cambios_solicitados_at . '): ' . $cotizacion->respuesta_comentario);
+            $cotizacion->cambios_solicitados_at = null;
+            $cotizacion->aprobada_por           = null;
+            $cotizacion->respuesta_comentario   = null;
+        }
+
+        if (Schema::hasColumn('cotizaciones', 'enviada_por')) {
+            $cotizacion->enviada_por = $this->idUsuario();   // quién la envió al cliente (registro)
+        }
         $cotizacion->save();
 
         $mensaje = 'Cotización enviada a ' . implode(', ', $para['validos']) . '.';
+        if ($reenvioConAjustes) {
+            $mensaje .= ' Se volvió a solicitar la aprobación del cliente con los ajustes.';
+        }
         if (config('mail.default') === 'log') {
             $mensaje .= ' (MAIL_MAILER=log: el correo se guardó en storage/logs, no se envió de verdad.)';
         }
@@ -730,6 +851,7 @@ class CotizacionController extends Controller
             'mensaje'     => $mensaje,
             'enviada_at'  => $cotizacion->enviada_at->format('Y-m-d H:i'),
             'aprobacion'  => $conAprobacion ? $cotizacion->urlAprobacion() : null,
+            'reenvio_con_ajustes' => (bool) $reenvioConAjustes,
         ]);
     }
 
@@ -926,14 +1048,14 @@ class CotizacionController extends Controller
 
     /**
      * Usuario que hace la cotización: en producción el autenticado,
-     * en desarrollo se simula el login con el id_usuario 3.
+     * en desarrollo se simula el login con el id_usuario 1.
      */
     protected function usuarioActual()
     {
         if (app()->environment('production')) {
-            $remitente = auth()->user();
+            $remitente = auth()->user();   // producción: el usuario autenticado
         } else {
-            $remitente = User::find(3);
+            $remitente = User::find(1);    // desarrollo: usuario con id_usuario 1
         }
 
         return $remitente;
@@ -1066,7 +1188,7 @@ class CotizacionController extends Controller
         if (!app()->bound('dompdf.wrapper')) {
             throw new \RuntimeException(
                 'Falta instalar el generador de PDF. En la terminal del proyecto ejecuta: '
-                    . 'composer require barryvdh/laravel-dompdf:^0.9.0'
+                . 'composer require barryvdh/laravel-dompdf:^0.9.0'
             );
         }
 

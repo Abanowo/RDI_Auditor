@@ -14,6 +14,7 @@ use App\Mail\NotificacionSaldoFavorMail;
 use App\Mail\NotificacionSaldoContraMail;
 use App\Mail\ComplementoPagoMail;
 use App\Services\GeneradorTxtRep;
+use App\Services\OrdenPago\CuentasPorPagarService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -1736,6 +1737,45 @@ class IngresoConciliadoController extends Controller
                 }
             }
 
+            // Pedimentos que no están en el Sheet pero sí en el sistema: se agregan como bloque vacío
+            // para buscar la operación en la base de datos y los honorarios en el XML (endpoint de archivos).
+            // Los conceptos de la nota de cargo (impuestos, maniobras…) solo existen en el Sheet y quedan en 0.
+            $pedimentosSinSheet = [];
+            foreach ($terminosBuscados as $termino) {
+                $pedimentoTermino = $this->pedimentoDeTermino($termino);
+                if ($pedimentoTermino === '') {
+                    continue;
+                }
+                $yaEncontrado = false;
+                foreach ($bloquesEncontrados as $bloqueRevisado) {
+                    foreach ($bloqueRevisado as $filaRevisada) {
+                        foreach ($filaRevisada as $celdaRevisada) {
+                            if ($this->celdaCoincide($celdaRevisada, $pedimentoTermino)) {
+                                $yaEncontrado = true;
+                                break 3;
+                            }
+                        }
+                    }
+                }
+                if ($yaEncontrado || in_array($pedimentoTermino, $pedimentosSinSheet, true)) {
+                    continue;
+                }
+                $existeEnSistema = DB::table('pedimiento')->where('num_pedimiento', 'LIKE', "%{$pedimentoTermino}%")->exists();
+                if (!$existeEnSistema) {
+                    continue;
+                }
+                // Columnas: A, B cliente, C pedimento, D concepto, E proveedor, F factura, G monto, H, I factura SC
+                $bloquesEncontrados[] = [['', '', $pedimentoTermino, 'SIN SHEET', '', '', '0', '', '']];
+                $pedimentoRespaldo[count($bloquesEncontrados) - 1] = $pedimentoTermino;
+                $pedimentosSinSheet[] = $pedimentoTermino;
+            }
+            if (!empty($pedimentosSinSheet)) {
+                Log::info('[buscarEnSheet] Pedimentos que no están en el Sheet; se buscan en el sistema', [
+                    'sucursal'   => $sucursalBuscada,
+                    'pedimentos' => $pedimentosSinSheet,
+                ]);
+            }
+
             if (empty($bloquesEncontrados)) {
                 $apariciones = [];
                 foreach ($bloques as $bloque) {
@@ -1798,7 +1838,9 @@ class IngresoConciliadoController extends Controller
                 'operation_type' => null,
                 'pedimento_detectado' => [],
                 'operaciones' => [],
-                'metodo_pago' => null
+                'metodo_pago' => null,
+                // Pedimentos que no están en el Sheet (solo se obtuvieron los honorarios del XML)
+                'sin_sheet' => $pedimentosSinSheet
             ];
 
             foreach ($bloquesEncontrados as $idxBloque => $bloqueFinal) {
@@ -2189,6 +2231,8 @@ class IngresoConciliadoController extends Controller
                         'proveedor_llc'       => $op_prov_llc,
                         'factura_llc'         => $op_fac_llc,
                         'detalle_maniobras'   => $op_detalle_maniobras,
+                        // true = no está en el Sheet: solo honorarios del XML, sin conceptos de la nota de cargo
+                        'sin_sheet'           => !empty($pedimentoReal) && in_array($pedimentoReal, $pedimentosSinSheet, true),
                     ];
                 }
             }
@@ -2231,6 +2275,25 @@ class IngresoConciliadoController extends Controller
             ]);
             return response()->json(['error' => 'Error interno: ' . $e->getMessage()], 500);
         }
+    }
+
+    /**
+     * Pedimento (7 dígitos) de lo que escribió el usuario: "6000769", "3711-6000769", "3711 6000769".
+     * Folios cortos (71542) o texto libre regresan ''.
+     */
+    private function pedimentoDeTermino($termino): string
+    {
+        $texto = strtoupper(trim((string) $termino));
+        if ($texto === '') {
+            return '';
+        }
+        if (preg_match('/^\d{7}$/', $texto)) {
+            return $texto;
+        }
+        if (preg_match('/^\d{2,4}\s*[-_\/\s]\s*(\d{7})$/', $texto, $m)) {
+            return $m[1];
+        }
+        return '';
     }
 
     /**
@@ -4756,16 +4819,19 @@ class IngresoConciliadoController extends Controller
                 // Cambió el depósito sin recalcular totales: el saldo a favor / en contra sí cambia
                 $this->sincronizarSaldoFavor($ingreso, $filasGuardadas->count() > 0);
             }
- 
+
+            // Control de Proveedores: proveedores, facturas, montos y estatus de pago del desglose
+            $avisoProveedores = $this->sincronizarCuentasPorPagar($ingreso->id);
+
             DB::commit();
- 
+
             $ingresoActualizado = $this->obtenerIngresoParaDesglose($ingreso->id);
- 
+
             return response()->json([
                 'success'   => true,
-                'message'   => $totalesRecalculados
+                'message'   => ($totalesRecalculados
                     ? 'Desglose guardado y totales del ingreso actualizados.'
-                    : 'Desglose guardado. Los totales del ingreso no se modificaron.',
+                    : 'Desglose guardado. Los totales del ingreso no se modificaron.') . $avisoProveedores,
                 'ingreso'   => $ingresoActualizado,
                 'tipo'      => $tipo,
                 'bloqueado' => $this->ingresoBloqueado($ingresoActualizado),
@@ -6549,8 +6615,11 @@ class IngresoConciliadoController extends Controller
 
             $this->sincronizarSaldoFavor($ingreso, $tieneOperaciones, $request->input('saldo_favor_nota'));
 
+            // Control de Proveedores: maniobras, flete, muestras y LLC pasan a cuentas por pagar
+            $avisoProveedores = $this->sincronizarCuentasPorPagar($ingreso->id);
+
             DB::commit();
-            return response()->json(['message' => 'Ingreso guardado exitosamente', 'data' => $ingreso]);
+            return response()->json(['message' => 'Ingreso guardado exitosamente' . $avisoProveedores, 'data' => $ingreso]);
         } catch (\DomainException $e) {
             DB::rollBack();
             return response()->json(['error' => $e->getMessage()], 422);
@@ -6766,8 +6835,11 @@ class IngresoConciliadoController extends Controller
 
             $this->sincronizarSaldoFavor($ingreso, $tieneOperaciones, $request->input('saldo_favor_nota'));
 
+            // Control de Proveedores: actualiza las cuentas por pagar con el desglose nuevo
+            $avisoProveedores = $this->sincronizarCuentasPorPagar($ingreso->id);
+
             DB::commit();
-            return response()->json(['message' => 'Ingreso guardado exitosamente', 'data' => $ingreso]);
+            return response()->json(['message' => 'Ingreso guardado exitosamente' . $avisoProveedores, 'data' => $ingreso]);
         } catch (\DomainException $e) {
             DB::rollBack();
             return response()->json(['error' => $e->getMessage()], 422);
@@ -6781,6 +6853,18 @@ class IngresoConciliadoController extends Controller
         DB::beginTransaction();
         try {
             $ingreso = IngresoConciliado::findOrFail($id);
+
+            // 0. Control de Proveedores: no se borra si ya hay pagos a proveedores en una orden de pago
+            $cxp = app(CuentasPorPagarService::class);
+            $enOrden = $cxp->cuentasEnOrden($ingreso->id);
+            if ($enOrden > 0) {
+                DB::rollBack();
+                return response()->json([
+                    'error' => "No se puede eliminar: {$enOrden} pago(s) a proveedores de este ingreso ya están en una orden de pago. "
+                        . 'Quítalos de la orden en Control de Proveedores antes de eliminar el ingreso.',
+                ], 422);
+            }
+            $cxp->eliminarCuentasLibres($ingreso->id);
 
             // 1. Elimina automáticamente cualquier saldo (a favor o en contra) vinculado a este ingreso
             SaldoFavor::where('ingreso_conciliado_id', $ingreso->id)->delete();
@@ -6801,6 +6885,31 @@ class IngresoConciliadoController extends Controller
             DB::rollBack();
             Log::error('[UPDATE] Error al actualizar el ingreso ' . $id . ': ' . $e->getMessage(), ['linea' => $e->getLine()]);
             return response()->json(['error' => 'No se pudo actualizar el ingreso: ' . $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * Pasa el desglose del ingreso a Control de Proveedores (cuentas por pagar).
+     * Si algo falla aquí, el ingreso se guarda igual: se registra en el log y se puede
+     * volver a sincronizar con  php artisan cuentas-pagar:sincronizar --ingreso=ID
+     * Devuelve un aviso para el mensaje de respuesta (vacío si no hay nada que avisar).
+     */
+    private function sincronizarCuentasPorPagar(int $ingresoId): string
+    {
+        try {
+            $resumen = app(CuentasPorPagarService::class)->sincronizarIngreso($ingresoId);
+
+            if (($resumen['por_revisar'] ?? 0) > 0) {
+                return " Atención: {$resumen['por_revisar']} pago(s) a proveedores de este ingreso ya están en una orden de pago; "
+                    . 'el cambio quedó marcado para revisión en Control de Proveedores.';
+            }
+            return '';
+        } catch (\Throwable $e) {
+            Log::error('[INGRESOS → CONTROL PROVEEDORES] No se sincronizaron las cuentas por pagar: ' . $e->getMessage(), [
+                'ingreso_id' => $ingresoId,
+                'linea'      => $e->getLine(),
+            ]);
+            return ' (No se pudieron actualizar los pagos a proveedores; revisa el log.)';
         }
     }
 

@@ -3,7 +3,8 @@
     <div v-if="show" class="fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm z-[100] flex items-center justify-center p-6 md:p-10">
       
       <!-- CONTENEDOR PRINCIPAL DEL MODAL (Aumentado a max-w-4xl) -->
-      <div class="bg-white rounded-xl shadow-2xl w-full max-w-4xl overflow-hidden">
+      <!-- Sin overflow-hidden: si no, el calendario del selector de fecha se corta en el borde -->
+      <div class="bg-white rounded-xl shadow-2xl w-full max-w-4xl">
         
         <!-- Header -->
         <div class="flex items-center justify-between px-8 py-6 border-b border-gray-200">
@@ -16,7 +17,8 @@
         </div>
         
         <!-- Body -->
-        <div class="p-8 max-h-[80vh] overflow-y-auto text-left space-y-8 custom-datepicker">
+        <!-- Sin scroll propio: un contenedor con scroll también recorta el calendario -->
+        <div class="p-8 text-left space-y-8 custom-datepicker">
           
           <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div>
@@ -42,6 +44,8 @@
                 format="YYYY-MM-DD" 
                 formatted="DD/MM/YYYY" 
                 label="Seleccionar fecha"
+                locale="es"
+                button-now-translation="Hoy"
                 color="#3182CE"
                 button-color="#3182CE"
               />
