@@ -51,11 +51,10 @@ Route::prefix('control-proveedores')->group(function () {
     Route::post('/ordenes/por-proveedor', [ControlProveedoresController::class, 'generarOrdenPorProveedor']);
     Route::post('/ordenes', [ControlProveedoresController::class, 'generarOrdenes']);
 
-    // Facturas del proveedor (PDF/XML): se suben a mano y se auditan antes del ZIP
+    // Facturas del proveedor (PDF/XML): se suben a mano por folio
     Route::post('/facturas', [ControlProveedoresController::class, 'subirFacturas']);
     Route::get('/facturas/{id}', [ControlProveedoresController::class, 'verFactura'])->where('id', '[0-9]+');
     Route::delete('/facturas/{id}', [ControlProveedoresController::class, 'eliminarFactura'])->where('id', '[0-9]+');
-    Route::post('/facturas/{id}/auditar', [ControlProveedoresController::class, 'auditarFactura'])->where('id', '[0-9]+');
 
     // 🔥 2. RUTAS DINÁMICAS (CON {id}) - SIEMPRE VAN DEBAJO
     Route::get('/ordenes/{id}', [ControlProveedoresController::class, 'verOrden'])->where('id', '[0-9]+');
@@ -64,6 +63,7 @@ Route::prefix('control-proveedores')->group(function () {
     Route::post('/ordenes/{id}/rechazar', [ControlProveedoresController::class, 'rechazarOrden'])->where('id', '[0-9]+');
     Route::post('/ordenes/{id}/pagar', [ControlProveedoresController::class, 'pagarOrden'])->where('id', '[0-9]+');
     Route::get('/ordenes/{id}/descargar', [ControlProveedoresController::class, 'descargarOrden'])->where('id', '[0-9]+');
+    Route::post('/ordenes/{id}/enviar-correo', [ControlProveedoresController::class, 'enviarCorreoOrden'])->where('id', '[0-9]+');
     Route::get('/ordenes/{id}/facturas', [ControlProveedoresController::class, 'facturasOrden'])->where('id', '[0-9]+');
 
     // Cuentas por pagar
