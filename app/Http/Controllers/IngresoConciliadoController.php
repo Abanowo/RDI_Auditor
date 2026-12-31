@@ -200,36 +200,16 @@ class IngresoConciliadoController extends Controller
             $servicio = $request->tipo_servicio;
 
             if ($servicio === 'INTSHIPPERTS') {
-                $query->where(function ($q) {
-                    $q->where('empresas.nombre', 'LIKE', '%INTSHIPPERTS%')
-                      ->orWhere('ingresos_conciliados.cliente', 'LIKE', '%INTSHIPPERTS%')
-                      ->orWhere('ingresos_conciliados.sucursal_origen', 'LIKE', '%INTSHIPPERT%');
-                });
+                $query->where('ingresos_conciliados.sucursal_origen', 'LIKE', '%INTSHIPPERT%');
             } elseif ($servicio === 'Transportactics') {
-                $query->where(function ($q) {
-                    $q->where('empresas.nombre', 'LIKE', '%TRANSPORTACTICS%')
-                      ->orWhere('ingresos_conciliados.cliente', 'LIKE', '%TRANSPORTACTICS%')
-                      ->orWhere('ingresos_conciliados.sucursal_origen', 'LIKE', '%TRANSPORTACTIC%');
-                });
+                $query->where('ingresos_conciliados.sucursal_origen', 'LIKE', '%TRANSPORTACTIC%');
             } elseif ($servicio === 'InTactics') {
                 $query->where(function ($q) {
-                    // Excluimos Intshipperts de ambas columnas
-                    $q->where(function ($sub) {
-                        $sub->whereNull('empresas.nombre')->orWhere('empresas.nombre', 'NOT LIKE', '%INTSHIPPERTS%');
-                    })
-                    ->where(function ($sub) {
-                        $sub->whereNull('ingresos_conciliados.cliente')->orWhere('ingresos_conciliados.cliente', 'NOT LIKE', '%INTSHIPPERTS%');
-                    })
-                    ->where('ingresos_conciliados.sucursal_origen', 'NOT LIKE', '%INTSHIPPERT%')
-                    
-                    // Excluimos Transportactics de ambas columnas
-                    ->where(function ($sub) {
-                        $sub->whereNull('empresas.nombre')->orWhere('empresas.nombre', 'NOT LIKE', '%TRANSPORTACTICS%');
-                    })
-                    ->where(function ($sub) {
-                        $sub->whereNull('ingresos_conciliados.cliente')->orWhere('ingresos_conciliados.cliente', 'NOT LIKE', '%TRANSPORTACTICS%');
-                    })
-                    ->where('ingresos_conciliados.sucursal_origen', 'NOT LIKE', '%TRANSPORTACTIC%');
+                    $q->whereNull('ingresos_conciliados.sucursal_origen')
+                      ->orWhere(function ($sub) {
+                          $sub->where('ingresos_conciliados.sucursal_origen', 'NOT LIKE', '%INTSHIPPERT%')
+                              ->where('ingresos_conciliados.sucursal_origen', 'NOT LIKE', '%TRANSPORTACTIC%');
+                      });
                 });
             }
         }
