@@ -209,7 +209,7 @@
           <!-- MONTO DEPÓSITO -->
           <div class="w-full sm:w-80">
             <label class="campo-etiqueta">Monto depósito ($)</label>
-            <input type="number" step="0.01" v-model.number="encabezado.monto_deposito" :disabled="bloqueado"
+            <input v-calculadora type="number" step="0.01" v-model.number="encabezado.monto_deposito" :disabled="bloqueado"
               class="campo-control campo-monto">
           </div>
           </div>
@@ -342,15 +342,15 @@
                     </td>
 
                     <td v-for="concepto in conceptos" :key="'td-' + fila._uid + '-' + concepto.key" class="px-3 py-3">
-                        <input type="number" step="0.01" v-model.number="fila[concepto.key]"
+                        <input v-calculadora type="number" step="0.01" v-model.number="vistaDe(fila)[concepto.key]"
                           :disabled="bloqueado || filaBloqueada(fila) || esFacturaBloqueada(concepto.key) || (esFilaBolsa(fila) && concepto.key === 'anticipo')"
                           :title="esFacturaBloqueada(concepto.key) ? 'Complemento timbrado: no se puede modificar' : (esFilaBolsa(fila) && concepto.key === 'anticipo' ? 'Se calcula: depósito menos lo desglosado en las demás operaciones' : (concepto.key === 'maniobras' && tieneDetalle(fila) ? 'Suma de sus conceptos; si la cambias se ajusta el último concepto de Pagos a proveedores' : ''))"
                           @input="concepto.key === 'maniobras' && ajustarDetalleManiobras(fila)"
                           class="w-full px-3 py-2 border rounded-md text-right font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-600"
-                          :class="aNumero(fila[concepto.key]) !== 0 ? 'border-green-300 bg-green-50 text-green-800' : 'border-gray-300'">
-                        <p v-if="concepto.key === 'maniobras' && tieneDetalle(fila)"
+                          :class="aNumero(vistaDe(fila)[concepto.key]) !== 0 ? 'border-green-300 bg-green-50 text-green-800' : 'border-gray-300'">
+                        <p v-if="concepto.key === 'maniobras' && lineasManiobrasCobradas(fila) > 0"
                           class="text-sm font-semibold text-amber-700 text-right mt-1">
-                          {{ fila.detalle_maniobras.length }} conceptos
+                          {{ lineasManiobrasCobradas(fila) }} conceptos
                         </p>
                       </td>
 
@@ -553,6 +553,9 @@
                     {{ formatearDinero(t.total) }} <span class="text-lg text-gray-500">{{ t.moneda }}</span>
                   </p>
                   <p v-if="totalesPorMoneda.length === 0" class="text-2xl font-black text-gray-400">{{ formatearDinero(0) }}</p>
+                  <p v-if="totalPagosDirectos > 0" class="text-sm font-bold text-sky-700 mt-1">
+                    + {{ formatearDinero(totalPagosDirectos) }} en pago directo / honorarios (no suma)
+                  </p>
                 </div>
                 <div class="px-5 py-4 bg-orange-50 border border-orange-200 rounded-lg">
                   <p class="text-base font-bold text-orange-700 mb-1">Pendiente de pago</p>
@@ -591,7 +594,7 @@
                       :class="indiceFila > 0 ? 'border-t-4 border-gray-200' : ''">
                       <tr v-for="(linea, indiceConcepto) in bloque.lineas" :key="linea.key"
                         class="border-b border-gray-100"
-                        :class="lineaVacia(linea) ? 'bg-gray-50/60' : (linea.esDetalle ? 'bg-amber-50/40' : 'bg-white')">
+                        :class="esLineaPagoDirecto(linea) ? 'fila-pago-directo' : (lineaVacia(linea) ? 'bg-gray-50/60' : (linea.esDetalle ? 'bg-amber-50/40' : 'bg-white'))">
 
                         <td v-if="indiceConcepto === 0" :rowspan="bloque.lineas.length"
                           class="px-3 py-2 text-center font-semibold align-middle border-r border-gray-100">{{
@@ -619,7 +622,7 @@
                         </td>
                         <td class="px-3 py-1.5">
                           <template v-if="linea.campoUsd">
-                            <input type="number" step="0.01" v-model.number="linea.obj[linea.campoUsd]"
+                            <input v-calculadora type="number" step="0.01" v-model.number="linea.obj[linea.campoUsd]"
                               :disabled="bloqueado"
                               class="w-full min-w-[150px] px-2 py-1.5 border border-blue-300 bg-blue-50 rounded-md text-right font-bold text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:border-transparent">
                             <p v-if="aNumero(linea.obj[linea.campoMonto]) !== 0"
@@ -627,7 +630,7 @@
                               Equivale a {{ formatearDinero(linea.obj[linea.campoMonto]) }} {{ moneda }}
                             </p>
                           </template>
-                          <input v-else type="number" step="0.01" v-model.number="linea.obj[linea.campoMonto]"
+                          <input v-calculadora v-else type="number" step="0.01" v-model.number="linea.obj[linea.campoMonto]"
                             :disabled="bloqueado" @input="linea.esDetalle && sincronizarManiobras(bloque.fila)"
                             class="w-full min-w-[150px] px-2 py-1.5 border border-gray-300 rounded-md text-right font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:border-transparent">
                         </td>
@@ -788,8 +791,17 @@ const PROVEEDORES = [
 const ESTATUS_PAGO = [
   { value: '', label: 'Pendiente' },
   { value: 'PAGADO', label: 'Pagado' },
-  { value: 'PAGADO POR ANT', label: 'Pagado por ANT' }
+  { value: 'PAGADO POR ANT', label: 'Pagado por ANT' },
+  { value: 'PAGO DIRECTO', label: 'Pago directo' },
+  { value: 'HONORARIOS', label: 'Honorarios' }
 ];
+
+// Conceptos que la tabla muestra sin el pago directo / honorarios
+const CLAVES_VISTA = ['monto_cfdi', 'anticipo', 'impuestos', 'eci', 'maniobras', 'flete', 'muestras', 'llc',
+  'garantias', 'desglose_naviera', 'pago_proveedor', 'ganancia'];
+
+// Estatus del Sheet que se muestran en Pagos a proveedores pero no suman al ingreso
+const ESTATUS_NO_SUMAN = ['PAGO DIRECTO', 'HONORARIOS'];
 
 // Marítimas (solo importación) por si el catálogo aún no carga
 const SUCURSALES_MARITIMAS = ['MANZANILLO', 'ALTAMIRA', 'VERACRUZ', 'ENSENADA'];
@@ -801,8 +813,114 @@ const CAMPOS_TEXTO = PROVEEDORES.reduce((acc, p) => acc.concat([p.proveedor, p.f
 
 let contadorUid = 0;
 
+// =====================================================================
+// v-calculadora: en los campos de monto se puede escribir 50+50, 50-25, 5*10, 50/5, (100+20)*2…
+// La operación se resuelve al salir del campo o con Enter. Sin eval(): solo números, + - * / y paréntesis.
+// =====================================================================
+function evaluarExpresion(texto) {
+  const limpio = String(texto == null ? '' : texto).replace(/[$,\s]/g, '').replace(/x/gi, '*');
+  // Solo se calcula si hay una operación (un "-" inicial es solo un negativo)
+  if (!limpio || !/[0-9.)]\s*[+\-*/]/.test(limpio) || /[^0-9.+\-*/()]/.test(limpio)) {
+    return null;
+  }
+  let i = 0;
+  const ver = () => limpio[i];
+  const numero = () => {
+    const inicio = i;
+    while (i < limpio.length && /[0-9.]/.test(limpio[i])) i++;
+    const valor = parseFloat(limpio.slice(inicio, i));
+    if (isNaN(valor)) throw new Error('número inválido');
+    return valor;
+  };
+  const factor = () => {
+    if (ver() === '-') { i++; return -factor(); }
+    if (ver() === '+') { i++; return factor(); }
+    if (ver() === '(') {
+      i++;
+      const valor = suma();
+      if (ver() !== ')') throw new Error('falta )');
+      i++;
+      return valor;
+    }
+    return numero();
+  };
+  const producto = () => {
+    let valor = factor();
+    while (ver() === '*' || ver() === '/') {
+      const op = limpio[i++];
+      const derecho = factor();
+      if (op === '/' && derecho === 0) throw new Error('división entre cero');
+      valor = op === '*' ? valor * derecho : valor / derecho;
+    }
+    return valor;
+  };
+  const suma = () => {
+    let valor = producto();
+    while (ver() === '+' || ver() === '-') {
+      const op = limpio[i++];
+      const derecho = producto();
+      valor = op === '+' ? valor + derecho : valor - derecho;
+    }
+    return valor;
+  };
+  try {
+    const resultado = suma();
+    if (i !== limpio.length || !isFinite(resultado)) return null;
+    return Math.round(resultado * 100) / 100;
+  } catch (e) {
+    return null;
+  }
+}
+
+const calculadora = {
+  bind(el) {
+    if (el.tagName !== 'INPUT') return;
+    // type="number" no deja escribir "+" ni "*": se cambia a texto con teclado numérico
+    if (el.type === 'number') {
+      el.type = 'text';
+      el.setAttribute('inputmode', 'decimal');
+      el.setAttribute('autocomplete', 'off');
+    }
+    let avisando = false;
+    const resolver = () => {
+      const resultado = evaluarExpresion(el.value);
+      if (resultado === null) return;
+      el.value = String(resultado);
+      // Avisa a v-model y a los @input / @change del campo
+      avisando = true;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      avisando = false;
+    };
+    const alTeclear = (e) => {
+      if (e.key === 'Enter') resolver();
+    };
+    // Mientras se escribe una operación (500+50…) no se avisa a v-model ni a los @input:
+    // así el campo no se recalcula a medias (p. ej. el monto depósito) ni Vue reemplaza el texto que se está escribiendo.
+    const retenerMientrasOpera = (e) => {
+      if (!avisando && /[0-9.)]\s*[+\-*/xX]|\(/.test(String(el.value || '').replace(/[$,\s]/g, ''))) {
+        e.stopImmediatePropagation();
+      }
+    };
+    el.addEventListener('input', retenerMientrasOpera, true);
+    el.addEventListener('change', retenerMientrasOpera, true);
+    el.addEventListener('blur', resolver);
+    el.addEventListener('keydown', alTeclear);
+    el.__calculadora = { resolver, alTeclear, retenerMientrasOpera };
+  },
+  unbind(el) {
+    if (!el.__calculadora) return;
+    el.removeEventListener('input', el.__calculadora.retenerMientrasOpera, true);
+    el.removeEventListener('change', el.__calculadora.retenerMientrasOpera, true);
+    el.removeEventListener('blur', el.__calculadora.resolver);
+    el.removeEventListener('keydown', el.__calculadora.alTeclear);
+    delete el.__calculadora;
+  }
+};
+
 export default {
   name: 'ModalDesgloseIngreso',
+  directives: { calculadora },
   components: { Multiselect },
   props: {
     ingresoId: {
@@ -963,6 +1081,9 @@ export default {
     totalesPorMoneda() {
       const grupos = {};
       this.lineasProveedor.forEach(linea => {
+        if (this.esLineaPagoDirecto(linea)) {
+          return;
+        }
         const monto = this.montoLinea(linea);
         if (monto === 0) {
           return;
@@ -984,9 +1105,18 @@ export default {
     hayPendientes() {
       return this.totalesPorMoneda.some(t => t.pendiente > 0);
     },
+    // Pago directo / honorarios: se muestran pero no suman
+    totalPagosDirectos() {
+      return this.redondear(this.lineasProveedor
+        .filter(l => this.esLineaPagoDirecto(l))
+        .reduce((acc, l) => acc + this.aNumero(l.obj[l.campoMonto]), 0));
+    },
     subtotalesProveedor() {
       const grupos = {};
       this.lineasProveedor.forEach(linea => {
+        if (this.esLineaPagoDirecto(linea)) {
+          return;
+        }
         const monto = this.montoLinea(linea);
         if (monto === 0) {
           return;
@@ -1007,7 +1137,8 @@ export default {
     sumas() {
       const resultado = {};
       CAMPOS_NUMERICOS.forEach(campo => {
-        resultado[campo] = this.redondear(this.filas.reduce((acc, f) => acc + this.aNumero(f[campo]), 0));
+        // Sin el pago directo / honorarios (se ve en su concepto, pero no suma)
+        resultado[campo] = this.redondear(this.filas.reduce((acc, f) => acc + this.aNumero(f[campo]) - this.pagoDirectoDe(f, campo), 0));
       });
       return resultado;
     },
@@ -1169,6 +1300,20 @@ export default {
       bolsa._esBolsa = true;
       this.filas.unshift(bolsa);
     },
+    // Si cambia el total del desglose (al editar un monto o resolver una operación como 400+50),
+    // el depósito se mueve lo mismo y se conserva el saldo a favor.
+    // No aplica al cargar, con "Desglose de anticipo" (el anticipo grande absorbe la diferencia)
+    // ni cuando el depósito ya se igualó al total (al traer montos del Sheet).
+    totalDesglose(nuevo, anterior) {
+      if (!this._seguirDeposito || this.cargando || this.bloqueado || !this.ingreso || (this.esManzanillo && this.desgloseAnticipo)) {
+        return;
+      }
+      const deposito = this.aNumero(this.encabezado.monto_deposito);
+      if (Math.abs(deposito - nuevo) < 0.005) {
+        return;
+      }
+      this.encabezado.monto_deposito = this.redondear(deposito + (this.aNumero(nuevo) - this.aNumero(anterior)));
+    },
     // Manzanillo: el anticipo del renglón grande siempre es lo que falta por desglosar
     restanteBolsa(nuevo) {
       if (this.filaBolsa && this.aNumero(this.filaBolsa.anticipo) !== nuevo) {
@@ -1205,6 +1350,7 @@ export default {
     },
     async cargar() {
       this.cargando = true;
+      this._seguirDeposito = false;
       this.errorCarga = '';
       try {
         const response = await axios.get(`/ingresos-conciliados/${this.ingresoId}/desglose`);
@@ -1218,6 +1364,12 @@ export default {
         this.cargarEncabezado();
         this.detallesAbiertos = [];
         this.snapshot = this.estadoComparable();
+        // El depósito empieza a seguir al desglose ya cargado (no al pasar de 0 al total guardado)
+        this.$nextTick(() => { this._seguirDeposito = true; });
+        // Renglones que se acomodaron (pago directo a su concepto): se habilita Guardar para dejarlo en la base de datos
+        if (this.filas.some(f => f._pdReparado)) {
+          this.snapshot = '';
+        }
         this.cargarDocumentosIngreso();
         if (!this.bloqueado) {
           this.cargarReferenciasSheet();
@@ -1262,6 +1414,16 @@ export default {
         fila[campo] = raw && raw[campo] ? String(raw[campo]) : '';
       });
       fila.detalle_maniobras = this.normalizarDetalle(raw ? raw.detalle_maniobras : null);
+      fila.pagos_directos = this.normalizarPagosDirectos(raw ? raw.pagos_directos : null);
+      fila._pdReparado = this.integrarPagosDirectos(fila);
+      fila.pagos_directos.forEach(pd => {
+        const prov = PROVEEDORES.find(p => p.monto === pd.clave);
+        if (prov && !fila[prov.estatus] && Math.abs(this.aNumero(fila[pd.clave]) - this.pagoDirectoDe(fila, pd.clave)) < 0.01) {
+          fila[prov.estatus] = pd.estatus;
+          if (!fila[prov.proveedor] && pd.proveedor) fila[prov.proveedor] = pd.proveedor;
+          if (!fila[prov.factura] && pd.factura) fila[prov.factura] = pd.factura;
+        }
+      });
       return fila;
     },
 
@@ -1294,6 +1456,14 @@ export default {
           factura: String(l.factura || '').trim(),
           monto: this.redondear(this.aNumero(l.monto)),
           estatus: l.estatus || ''
+        }));
+        salida.pagos_directos = (f.pagos_directos || []).map(p => ({
+          clave: p.clave,
+          concepto: String(p.concepto || '').trim().toUpperCase(),
+          proveedor: String(p.proveedor || '').trim(),
+          factura: String(p.factura || '').trim(),
+          monto: this.redondear(this.aNumero(p.monto)),
+          estatus: p.estatus || 'PAGO DIRECTO'
         }));
         return salida;
       });
@@ -1388,6 +1558,115 @@ export default {
         });
       });
       return lineas;
+    },
+
+    normalizarPagosDirectos(valor) {
+      let lista = valor;
+      if (typeof lista === 'string') {
+        try { lista = JSON.parse(lista); } catch (e) { lista = []; }
+      }
+      return Array.isArray(lista) ? lista.map(l => ({
+        clave: this.clavePagoDirecto(l),
+        concepto: String(l.concepto || '').toUpperCase(),
+        proveedor: l.proveedor ? String(l.proveedor) : '',
+        factura: l.factura ? String(l.factura) : '',
+        monto: this.aNumero(l.monto),
+        estatus: String(l.estatus || 'PAGO DIRECTO').toUpperCase() === 'HONORARIOS' ? 'HONORARIOS' : 'PAGO DIRECTO'
+      })) : [];
+    },
+
+    // Renglones guardados antes de este cambio: el pago directo estaba fuera de su concepto.
+    // Se pasa a su renglón (monto, proveedor, factura y estatus) para que se vea en Pagos a proveedores,
+    // en el Excel y en el correo. Sigue sin sumar porque está en pagos_directos.
+    integrarPagosDirectos(fila) {
+      let cambio = false;
+      (fila.pagos_directos || []).forEach(pd => {
+        const prov = PROVEEDORES.find(p => p.monto === pd.clave);
+        if (!prov) {
+          return;
+        }
+        const monto = this.aNumero(pd.monto);
+
+        if (pd.clave === 'maniobras' && Array.isArray(fila.detalle_maniobras) && fila.detalle_maniobras.length) {
+          const yaEsta = fila.detalle_maniobras.some(l => Math.abs(this.aNumero(l.monto) - monto) < 0.01
+            && String(l.proveedor || '').toUpperCase() === String(pd.proveedor || '').toUpperCase());
+          if (!yaEsta) {
+            fila.detalle_maniobras.push(this.nuevaLineaManiobra({
+              concepto: pd.concepto || 'MANIOBRAS', proveedor: pd.proveedor, factura: pd.factura, monto, estatus: pd.estatus
+            }));
+            this.sincronizarManiobras(fila);
+            cambio = true;
+          }
+          return;
+        }
+
+        // El concepto no trae el monto del pago directo: se agrega
+        const otros = this.aNumero(fila[pd.clave]);
+        const pdDelConcepto = this.pagoDirectoDe(fila, pd.clave);
+        if (otros + 0.01 < pdDelConcepto) {
+          fila[pd.clave] = this.redondear(otros + monto);
+          if (!fila[prov.proveedor] && pd.proveedor) fila[prov.proveedor] = pd.proveedor;
+          if (!fila[prov.factura] && pd.factura) fila[prov.factura] = pd.factura;
+          if (!fila[prov.estatus] && otros < 0.01) fila[prov.estatus] = pd.estatus;
+          cambio = true;
+        }
+      });
+      return cambio;
+    },
+
+    // Columna a la que pertenece un pago directo (impuestos, eci, maniobras, flete, muestras, llc)
+    clavePagoDirecto(pd) {
+      const validas = ['impuestos', 'eci', 'maniobras', 'flete', 'muestras', 'llc'];
+      const clave = String((pd && pd.clave) || '').toLowerCase();
+      if (validas.includes(clave)) {
+        return clave;
+      }
+      const c = String((pd && pd.concepto) || '').toUpperCase();
+      if (c.includes('IMPUEST')) return 'impuestos';
+      if (c.includes('ECI')) return 'eci';
+      if (c.includes('MANIOBRA') || c.includes('FERROVIARIA') || c.includes('FUMIGACI')) return 'maniobras';
+      if (c.includes('FLETE')) return 'flete';
+      if (c.includes('MUESTRA')) return 'muestras';
+      if (c.includes('LLC')) return 'llc';
+      return null;
+    },
+
+    // Vista de los montos para la tabla "Montos por operación": cada concepto SIN el pago directo / honorarios.
+    // El monto completo se queda en la fila (lo usan Pagos a proveedores, el Excel y el correo); al escribir en la
+    // tabla se guarda lo escrito + el pago directo de ese concepto.
+    vistaDe(fila) {
+      if (!fila.__vista) {
+        const vm = this;
+        const vista = {};
+        CLAVES_VISTA.forEach(clave => {
+          Object.defineProperty(vista, clave, {
+            enumerable: true,
+            configurable: true,
+            get() {
+              const pd = vm.pagoDirectoDe(fila, clave);
+              return pd ? vm.redondear(vm.aNumero(fila[clave]) - pd) : fila[clave];
+            },
+            set(valor) {
+              const pd = vm.pagoDirectoDe(fila, clave);
+              fila[clave] = pd ? vm.redondear(vm.aNumero(valor) + pd) : valor;
+            }
+          });
+        });
+        Object.defineProperty(fila, '__vista', { value: vista, enumerable: false });
+      }
+      return fila.__vista;
+    },
+
+    // Monto de pago directo / honorarios de un concepto del renglón (se ve, pero no suma)
+    pagoDirectoDe(fila, campo) {
+      return this.redondear((fila.pagos_directos || [])
+        .filter(p => p.clave === campo)
+        .reduce((acc, p) => acc + this.aNumero(p.monto), 0));
+    },
+
+    // Línea de Pagos a proveedores con estatus de pago directo / honorarios
+    esLineaPagoDirecto(linea) {
+      return ESTATUS_NO_SUMAN.includes(String(linea.obj[linea.campoEstatus] || '').toUpperCase());
     },
 
     async descargarExcel() {
@@ -1635,6 +1914,10 @@ export default {
       if (Array.isArray(fuente.detalle_maniobras) && fuente.detalle_maniobras.length > 0) {
         fila.detalle_maniobras = this.normalizarDetalle(fuente.detalle_maniobras);
         this.sincronizarManiobras(fila);
+      }
+      // Conceptos con PAGO DIRECTO / HONORARIOS en el Sheet: solo para Pagos a proveedores
+      if (Array.isArray(fuente.pagos_directos)) {
+        fila.pagos_directos = this.normalizarPagosDirectos(fuente.pagos_directos);
       }
     },
 
@@ -2307,20 +2590,35 @@ export default {
       }
     },
 
+    // Líneas de maniobras que sí se cobran (sin pago directo / honorarios)
+    lineasManiobrasCobradas(fila) {
+      return (fila.detalle_maniobras || []).filter(l => !ESTATUS_NO_SUMAN.includes(String(l.estatus || '').toUpperCase())).length;
+    },
+
     // Se editó el total de maniobras: el detalle (Pagos a proveedores) se ajusta para seguir sumando lo mismo.
     // Con un concepto, toma el monto completo; con varios, la diferencia va al último.
     ajustarDetalleManiobras(fila) {
       if (!this.tieneDetalle(fila)) {
         return;
       }
-      const total = this.redondear(this.aNumero(fila.maniobras));
-      const lineas = fila.detalle_maniobras;
+      // Las líneas de pago directo / honorarios no se tocan: lo escrito en la tabla es lo que sí se cobra
+      const esPd = l => ESTATUS_NO_SUMAN.includes(String(l.estatus || '').toUpperCase());
+      const montoPd = fila.detalle_maniobras.filter(esPd).reduce((acc, l) => acc + this.aNumero(l.monto), 0);
+      const cobrado = this.redondear(this.aNumero(fila.maniobras) - montoPd);
+      const lineas = fila.detalle_maniobras.filter(l => !esPd(l));
+
+      if (lineas.length === 0) {
+        if (cobrado !== 0) {
+          fila.detalle_maniobras.push(this.nuevaLineaManiobra({ concepto: 'MANIOBRAS', monto: cobrado }));
+        }
+        return;
+      }
       if (lineas.length === 1) {
-        lineas[0].monto = total;
+        lineas[0].monto = cobrado;
         return;
       }
       const otras = lineas.slice(0, -1).reduce((acc, l) => acc + this.aNumero(l.monto), 0);
-      lineas[lineas.length - 1].monto = this.redondear(total - otras);
+      lineas[lineas.length - 1].monto = this.redondear(cobrado - otras);
     },
 
     agregarLineaManiobra(fila) {
@@ -2359,11 +2657,14 @@ export default {
       if (estatus === 'PAGADO') {
         return 'bg-green-100 border-green-300 text-green-800';
       }
+      if (ESTATUS_NO_SUMAN.includes(estatus)) {
+        return 'bg-sky-100 border-sky-300 text-sky-800';
+      }
       return 'bg-white border-gray-300 text-gray-600';
     },
 
     totalGpcFila(fila) {
-      return this.redondear(this.conceptosGpc.reduce((acc, campo) => acc + this.aNumero(fila[campo]), 0));
+      return this.redondear(this.conceptosGpc.reduce((acc, campo) => acc + this.aNumero(fila[campo]) - this.pagoDirectoDe(fila, campo), 0));
     },
 
     registradoEnIngreso(concepto) {
@@ -2575,6 +2876,20 @@ export default {
 .chip-tipo:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+.etiqueta-pago-directo {
+  display: inline-block;
+  min-width: 150px;
+  padding: 6px 10px;
+  border-radius: 0.375rem;
+  background: #E0F2FE;
+  color: #0369A1;
+  font-weight: 800;
+  text-align: center;
+}
+.fila-pago-directo {
+  background-color: #F0F9FF;
+  color: #6b7280;
 }
 .etiqueta-servicio {
   padding: 2px 10px;

@@ -261,7 +261,7 @@
           <!-- FILA 2: CUÁNDO Y SEGUIMIENTO -->
           <div class="flex flex-col min-w-0 sm:col-span-2">
             <label class="text-sm font-bold text-gray-500 uppercase tracking-wide mb-2">Rango de Fechas</label>
-            <VueCtkDateTimePicker v-model="filtros.rangoFechas" format="YYYY-MM-DD" formatted="YYYY-MM-DD"
+            <VueCtkDateTimePicker id="dtp-filtro-ingresos" v-model="filtros.rangoFechas" format="YYYY-MM-DD" formatted="YYYY-MM-DD"
               color="#1d4ed8" button-color="#1d4ed8" :range="true" label="Seleccionar rango de fechas"
               @validate="aplicarFiltrosYBuscar" class="custom-filter-datepicker"></VueCtkDateTimePicker>
           </div>
@@ -388,7 +388,7 @@
           </div>
           <div class="flex flex-col">
             <label class="text-xs font-bold text-gray-500 uppercase mb-1 whitespace-nowrap">Rango de Fechas:</label>
-            <VueCtkDateTimePicker v-model="filtrosSaldos.rangoFechas" format="YYYY-MM-DD" formatted="YYYY-MM-DD"
+            <VueCtkDateTimePicker id="dtp-filtro-saldos" v-model="filtrosSaldos.rangoFechas" format="YYYY-MM-DD" formatted="YYYY-MM-DD"
               color="#1d4ed8" button-color="#1d4ed8" :range="true" label="Seleccionar rango" class="custom-filter-datepicker"></VueCtkDateTimePicker>
           </div>
         </div>
@@ -710,7 +710,8 @@
       @saldo-actualizado="onSaldoActualizado" />
 
     <ModalComplementoPago :mostrar="showModalComplemento" :ingreso="ingresoParaComplemento"
-      @cerrar="showModalComplemento = false" @generar="procesarComplementoBackend" />
+      @cerrar="showModalComplemento = false" @generar="procesarComplementoBackend"
+      @generado="onComplementoGenerado" />
 
     <ModalVerDocumento :mostrar="showModalVerDocumento" :url-pdf="urlDocumentoActivo" :url-xml="urlXmlActivo"
       :titulo="tituloDocumentoActivo" @cerrar="showModalVerDocumento = false" />
@@ -736,7 +737,7 @@
         <div class="px-6 py-5 space-y-4">
           <div>
             <label class="block text-sm font-bold text-gray-500 uppercase mb-2">Rango de fechas</label>
-            <VueCtkDateTimePicker v-model="reporte.rango" format="YYYY-MM-DD" formatted="YYYY-MM-DD"
+            <VueCtkDateTimePicker id="dtp-reporte-excel" v-model="reporte.rango" format="YYYY-MM-DD" formatted="YYYY-MM-DD"
               :range="true" :only-date="true" :no-shortcuts="false" :auto-close="true"
               color="#1d4ed8" button-color="#1d4ed8" label="Selecciona inicio y fin"
               class="custom-filter-datepicker" />
@@ -1178,6 +1179,8 @@ export default {
     },
 
     async cargarIngresos() {
+      // Si se piden varias cargas seguidas (filtros, guardar, paginar), solo se usa la respuesta de la última
+      const solicitud = (this._solicitudIngresos = (this._solicitudIngresos || 0) + 1);
       this.cargandoRegistros = true;
       try {
         const params = {
@@ -1193,10 +1196,14 @@ export default {
           fecha_inicio: this.filtros.rangoFechas ? this.filtros.rangoFechas.start : null,
           fecha_fin: this.filtros.rangoFechas ? this.filtros.rangoFechas.end : null,
           folio_factura: this.filtros.folio_factura,
-          folio_complemento: this.filtros.folio_complemento
+          folio_complemento: this.filtros.folio_complemento,
+          _t: Date.now() // evita que el navegador regrese una lista guardada en caché
         };
 
         const response = await axios.get('/ingresos-conciliados', { params });
+        if (solicitud !== this._solicitudIngresos) {
+          return; // llegó una respuesta más reciente
+        }
 
         if (response.data.data !== undefined) {
           this.ingresosData = response.data.data;
@@ -1217,7 +1224,9 @@ export default {
       } catch (error) {
         console.error("Error cargando ingresos", error);
       } finally {
-        this.cargandoRegistros = false;
+        if (solicitud === this._solicitudIngresos) {
+          this.cargandoRegistros = false;
+        }
       }
     },
 
@@ -1365,7 +1374,7 @@ export default {
     },
     async cargarCatalogos() {
       try {
-        const response = await axios.get('/ingresos-conciliados/opciones');
+        const response = await axios.get('/ingresos-conciliados/opciones', { params: { _t: Date.now() } });
         this.opcionesSucursal = response.data.sucursales;
 
         if (response.data.sucursalesBase) {
@@ -1512,6 +1521,7 @@ export default {
     async onIngresoGuardado() {
       this.showModal = false;
       await Promise.all([
+        this.cargarCatalogos(), // clientes nuevos y folios en los selects
         this.cargarIngresos(),
         this.cargarSaldos(),
         this.cargarFacturasHonorarios()
@@ -1533,6 +1543,7 @@ export default {
           const response = await axios.delete(`/ingresos-conciliados/${id}`);
 
           await Promise.all([
+            this.cargarCatalogos(),
             this.cargarIngresos(),
             this.cargarSaldos(),
             this.cargarFacturasHonorarios()
@@ -1617,10 +1628,19 @@ export default {
       this.showModalDesglose = false;
       this.ingresoParaDesglose = null;
     },
+    // El modal del REP avisa con "generado" al guardar el TXT: se recarga la lista y el folio de complemento
+    async onComplementoGenerado() {
+      this.showModalComplemento = false;
+      await Promise.all([
+        this.cargarCatalogos(),
+        this.cargarIngresos()
+      ]);
+    },
     async onDesgloseActualizado() {
       this.showModalDesglose = false;
       this.ingresoParaDesglose = null;
       await Promise.all([
+        this.cargarCatalogos(),
         this.cargarIngresos(),
         this.cargarSaldos(),
         this.cargarFacturasHonorarios()

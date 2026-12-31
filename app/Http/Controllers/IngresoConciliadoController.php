@@ -1839,6 +1839,8 @@ class IngresoConciliadoController extends Controller
                 'pedimento_detectado' => [],
                 'operaciones' => [],
                 'metodo_pago' => null,
+                // Conceptos con estatus PAGO DIRECTO / HONORARIOS en el Sheet: no suman, solo van a Pagos a proveedores
+                'pagos_directos' => [],
                 // Pedimentos que no están en el Sheet (solo se obtuvieron los honorarios del XML)
                 'sin_sheet' => $pedimentosSinSheet
             ];
@@ -1970,6 +1972,9 @@ class IngresoConciliadoController extends Controller
                 $op_fac_llc = null;
                 $resXml = null;
                 $folioXmlOperacion = null;
+                $op_pagos_directos = [];
+                $op_pd_por_clave = [];   // monto de pago directo / honorarios por concepto (no suma al GPC)
+                $op_pd_estatus = [];     // estatus de pago directo por concepto
 
                 // Honorarios según el Sheet: respaldo si no se encuentra el XML de la factura
                 $op_honorariosSheet = 0;
@@ -1992,6 +1997,12 @@ class IngresoConciliadoController extends Controller
                         $factura   = trim($fila[5] ?? '');
                         $montoLimpio = (float) filter_var($fila[6] ?? '0', FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
 
+                        // Columna J (ESTATUS): PAGO DIRECTO / HONORARIOS se queda en su renglón (concepto, proveedor,
+                        // factura, monto y estatus) pero NO suma al GPC ni a los totales del ingreso.
+                        $estatusSheet = $this->estatusPagoDirecto($fila[9] ?? '');
+                        $esPagoDirecto = $estatusSheet !== null && $concepto !== '' && !str_contains($concepto, 'HONORARIO') && $montoLimpio != 0;
+                        $claveConcepto = null;
+
                         $esManiobra = false;
                         if ($aplicaDesgloseManiobras) {
                             if (str_contains($concepto, 'MANIOBRAS') || str_contains($concepto, 'FERROVIARIA') || str_contains($concepto, 'FUMIGACI')) {
@@ -2008,9 +2019,11 @@ class IngresoConciliadoController extends Controller
                         } elseif (str_contains($concepto, 'IMPUEST')) {
                             $resultados['impuestos'] += $montoLimpio;
                             $op_impuestos += $montoLimpio;
+                            $claveConcepto = 'impuestos';
                         } elseif (str_contains($concepto, 'ECI')) {
                             $resultados['eci'] += $montoLimpio;
                             $op_eci += $montoLimpio;
+                            $claveConcepto = 'eci';
                         } elseif ($esManiobra) {
                             $resultados['maniobras'] += $montoLimpio;
                             $op_maniobras += $montoLimpio;
@@ -2022,17 +2035,20 @@ class IngresoConciliadoController extends Controller
                                 $resultados['factura_maniobras'] = $factura;
                                 $op_fac_maniobras = $factura;
                             }
+                            $claveConcepto = 'maniobras';
                             $lineaManiobra = [
                                 'concepto'  => $concepto,          // FERROVIARIAS, FERROVIARIAS 2, FUMIGACION, MANIOBRAS...
                                 'proveedor' => $proveedor ?: null,
                                 'factura'   => $factura ?: null,
                                 'monto'     => round($montoLimpio, 2),
+                                'estatus'   => $esPagoDirecto ? $estatusSheet : null,
                             ];
                             $op_detalle_maniobras[] = $lineaManiobra;
                             $resultados['detalle_maniobras'][] = $lineaManiobra;
                         } elseif (str_contains($concepto, 'FLETE')) {
                             $resultados['flete'] += $montoLimpio;
                             $op_flete += $montoLimpio;
+                            $claveConcepto = 'flete';
                             if (!empty($proveedor)) {
                                 $resultados['proveedor_flete'] = $proveedor;
                                 $op_prov_flete = $proveedor;
@@ -2044,6 +2060,7 @@ class IngresoConciliadoController extends Controller
                         } elseif (str_contains($concepto, 'MUESTRA')) {
                             $resultados['muestras'] += $montoLimpio;
                             $op_muestras += $montoLimpio;
+                            $claveConcepto = 'muestras';
                             if (!empty($proveedor)) {
                                 $resultados['proveedor_muestras'] = $proveedor;
                                 $op_prov_muestras = $proveedor;
@@ -2055,6 +2072,7 @@ class IngresoConciliadoController extends Controller
                         } elseif (str_contains($concepto, 'LLC')) {
                             $resultados['llc'] += $montoLimpio;
                             $op_llc += $montoLimpio;
+                            $claveConcepto = 'llc';
 
                             $montoLlcUsd = (float) filter_var(str_replace(['$', ','], '', trim($fila[10] ?? '0')), FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
                             $resultados['llc_usd'] += $montoLlcUsd;
@@ -2068,6 +2086,22 @@ class IngresoConciliadoController extends Controller
                                 $resultados['factura_llc'] = $factura;
                                 $op_fac_llc = $factura;
                             }
+                        }
+
+                        // Pago directo / honorarios: se registra para descontarlo del GPC
+                        if ($esPagoDirecto && $claveConcepto !== null) {
+                            $pagoDirecto = [
+                                'clave'     => $claveConcepto,
+                                'concepto'  => $concepto,
+                                'proveedor' => $proveedor ?: null,
+                                'factura'   => $factura ?: null,
+                                'monto'     => round($montoLimpio, 2),
+                                'estatus'   => $estatusSheet,
+                            ];
+                            $op_pagos_directos[] = $pagoDirecto;
+                            $resultados['pagos_directos'][] = $pagoDirecto;
+                            $op_pd_por_clave[$claveConcepto] = ($op_pd_por_clave[$claveConcepto] ?? 0) + $montoLimpio;
+                            $op_pd_estatus[$claveConcepto] = $estatusSheet;
                         }
                     }
                 }
@@ -2199,6 +2233,20 @@ class IngresoConciliadoController extends Controller
                     } else {
                         $op_cfdi = $op_honorarios;
                         $op_gpc = $op_impuestos + $op_eci + $op_maniobras + $op_flete + $op_muestras + $op_llc;
+                        // Pago directo / honorarios: aparece en su concepto pero no se cobra en la nota de cargo
+                        $op_gpc -= array_sum($op_pd_por_clave);
+                    }
+
+                    // Estatus del concepto cuando todo su monto es pago directo / honorarios
+                    $montosOp = [
+                        'impuestos' => $op_impuestos, 'eci' => $op_eci, 'maniobras' => $op_maniobras,
+                        'flete' => $op_flete, 'muestras' => $op_muestras, 'llc' => $op_llc,
+                    ];
+                    $op_estatus = [];
+                    foreach ($op_pd_por_clave as $clavePd => $montoPd) {
+                        if (abs(($montosOp[$clavePd] ?? 0) - $montoPd) < 0.01) {
+                            $op_estatus['estatus_pago_' . $clavePd] = $op_pd_estatus[$clavePd];
+                        }
                     }
 
                     // INYECTAR EL DESGLOSE DIRECTAMENTE EN LA OPERACIÓN PARA VUE
@@ -2231,9 +2279,25 @@ class IngresoConciliadoController extends Controller
                         'proveedor_llc'       => $op_prov_llc,
                         'factura_llc'         => $op_fac_llc,
                         'detalle_maniobras'   => $op_detalle_maniobras,
+                        'pagos_directos'      => $op_pagos_directos,
+                        'estatus_pago_impuestos' => $op_estatus['estatus_pago_impuestos'] ?? null,
+                        'estatus_pago_eci'       => $op_estatus['estatus_pago_eci'] ?? null,
+                        'estatus_pago_maniobras' => $op_estatus['estatus_pago_maniobras'] ?? null,
+                        'estatus_pago_flete'     => $op_estatus['estatus_pago_flete'] ?? null,
+                        'estatus_pago_muestras'  => $op_estatus['estatus_pago_muestras'] ?? null,
+                        'estatus_pago_llc'       => $op_estatus['estatus_pago_llc'] ?? null,
                         // true = no está en el Sheet: solo honorarios del XML, sin conceptos de la nota de cargo
                         'sin_sheet'           => !empty($pedimentoReal) && in_array($pedimentoReal, $pedimentosSinSheet, true),
                     ];
+                }
+            }
+
+            // Con una sola operación, el estatus de pago directo también va en los totales
+            if (count($resultados['operaciones']) === 1) {
+                foreach (['impuestos', 'eci', 'maniobras', 'flete', 'muestras', 'llc'] as $claveEst) {
+                    if (!empty($resultados['operaciones'][0]['estatus_pago_' . $claveEst])) {
+                        $resultados['estatus_pago_' . $claveEst] = $resultados['operaciones'][0]['estatus_pago_' . $claveEst];
+                    }
                 }
             }
 
@@ -2294,6 +2358,96 @@ class IngresoConciliadoController extends Controller
             return $m[1];
         }
         return '';
+    }
+
+    /**
+     * Estatus de la columna J del Sheet que NO suma al ingreso.
+     * "PAGO DIRECTO" → 'PAGO DIRECTO', "HONORARIOS" → 'HONORARIOS'; cualquier otro → null.
+     */
+    private function estatusPagoDirecto($valor): ?string
+    {
+        $texto = strtoupper(trim(preg_replace('/\s+/', ' ', (string) $valor)));
+        if ($texto === '') {
+            return null;
+        }
+        if (str_contains($texto, 'PAGO DIRECTO')) {
+            return 'PAGO DIRECTO';
+        }
+        if (str_starts_with($texto, 'HONORARIO')) {
+            return 'HONORARIOS';
+        }
+        return null;
+    }
+
+    /**
+     * Conceptos con PAGO DIRECTO / HONORARIOS de una operación (columna ingreso_operacion.pagos_directos).
+     * Acepta arreglo o JSON; regresa [['clave','concepto','proveedor','factura','monto','estatus'], ...].
+     * El monto sigue en su concepto (impuestos, maniobras…); esta lista solo dice cuánto NO suma al GPC.
+     */
+    private function normalizarPagosDirectos($valor): array
+    {
+        if (is_string($valor)) {
+            $valor = json_decode($valor, true);
+        }
+        if (!is_array($valor)) {
+            return [];
+        }
+
+        $lineas = [];
+        foreach ($valor as $linea) {
+            if (!is_array($linea)) {
+                continue;
+            }
+            $monto = round((float) str_replace(['$', ','], '', (string) ($linea['monto'] ?? 0)), 2);
+            $concepto = strtoupper(trim((string) ($linea['concepto'] ?? '')));
+            if ($concepto === '' && $monto == 0) {
+                continue;
+            }
+            $estatus = $this->estatusPagoDirecto($linea['estatus'] ?? '') ?? 'PAGO DIRECTO';
+            $nueva = [
+                'clave'     => null,
+                'concepto'  => $concepto !== '' ? $concepto : 'SIN CONCEPTO',
+                'proveedor' => trim((string) ($linea['proveedor'] ?? '')) ?: null,
+                'factura'   => trim((string) ($linea['factura'] ?? '')) ?: null,
+                'monto'     => $monto,
+                'estatus'   => $estatus,
+            ];
+            $nueva['clave'] = $this->clavePagoDirecto(array_merge($nueva, ['clave' => $linea['clave'] ?? null]));
+            $lineas[] = $nueva;
+        }
+        return $lineas;
+    }
+
+    /**
+     * Columna de ingreso_operacion a la que pertenece un pago directo (impuestos, eci, maniobras, flete, muestras, llc).
+     */
+    private function clavePagoDirecto(array $pd): ?string
+    {
+        $validas = ['impuestos', 'eci', 'maniobras', 'flete', 'muestras', 'llc'];
+        $clave = strtolower(trim((string) ($pd['clave'] ?? '')));
+        if (in_array($clave, $validas, true)) {
+            return $clave;
+        }
+        $concepto = strtoupper((string) ($pd['concepto'] ?? ''));
+        if (str_contains($concepto, 'IMPUEST')) {
+            return 'impuestos';
+        }
+        if (str_contains($concepto, 'ECI')) {
+            return 'eci';
+        }
+        if (str_contains($concepto, 'MANIOBRA') || str_contains($concepto, 'FERROVIARIA') || str_contains($concepto, 'FUMIGACI')) {
+            return 'maniobras';
+        }
+        if (str_contains($concepto, 'FLETE')) {
+            return 'flete';
+        }
+        if (str_contains($concepto, 'MUESTRA')) {
+            return 'muestras';
+        }
+        if (str_contains($concepto, 'LLC')) {
+            return 'llc';
+        }
+        return null;
     }
 
     /**
@@ -4429,6 +4583,7 @@ class IngresoConciliadoController extends Controller
             'filas.*.folio_factura'       => 'nullable|string|max:50',
             'filas.*.honorarios_facturado' => 'nullable|numeric|min:0',
             'filas.*.gpc_facturado'        => 'nullable|numeric|min:0',
+            'filas.*.pagos_directos'       => 'nullable|array',
             // Datos del ingreso (antes en ModalEditarIngreso)
             'encabezado'                      => 'nullable|array',
             'encabezado.sucursal_origen'      => 'nullable|string|max:100',
@@ -4483,7 +4638,8 @@ class IngresoConciliadoController extends Controller
             'estatus_pago_muestras',
             'estatus_pago_llc'
         ];
-        $estatusPermitidos = ['PAGADO', 'PAGADO POR ANT'];
+        $estatusPermitidos = ['PAGADO', 'PAGADO POR ANT', 'PAGO DIRECTO', 'HONORARIOS'];
+        $pagosDirectosPorConcepto = []; // se descuentan de los totales del ingreso
  
         $conceptosGpcPorTipo = [
             'manzanillo'      => ['anticipo', 'garantias', 'desglose_naviera', 'impuestos', 'flete'],
@@ -4685,6 +4841,10 @@ class IngresoConciliadoController extends Controller
 
                 $datos['detalle_maniobras'] = empty($detalle) ? null : json_encode($detalle, JSON_UNESCAPED_UNICODE);
 
+                // Pago directo / honorarios del Sheet: informativo, no suma al GPC ni a los totales
+                $pagosDirectos = $this->normalizarPagosDirectos($fila['pagos_directos'] ?? null);
+                $datos['pagos_directos'] = empty($pagosDirectos) ? null : json_encode($pagosDirectos, JSON_UNESCAPED_UNICODE);
+
                 // Complemento timbrado: la factura (honorarios / flete) y su folio se quedan como estaban
                 if ($honorariosBloqueados) {
                     $guardada = $referenciaOriginal !== '' ? $facturaGuardada->get($referenciaOriginal) : null;
@@ -4705,9 +4865,19 @@ class IngresoConciliadoController extends Controller
                     $datos['monto_cfdi'] = round($datos['flete'] + $datos['anticipo'], 2);
                 }
 
+                // Pago directo / honorarios: se ve en su concepto pero no suma al GPC
+                $pdFila = [];
+                foreach ($pagosDirectos as $pd) {
+                    $clavePd = $this->clavePagoDirecto($pd);
+                    if ($clavePd !== null) {
+                        $pdFila[$clavePd] = ($pdFila[$clavePd] ?? 0) + (float) $pd['monto'];
+                        $pagosDirectosPorConcepto[$clavePd] = ($pagosDirectosPorConcepto[$clavePd] ?? 0) + (float) $pd['monto'];
+                    }
+                }
+
                 $gpcFila = 0;
                 foreach ($conceptosGpc as $concepto) {
-                    $gpcFila += $datos[$concepto];
+                    $gpcFila += $datos[$concepto] - ($pdFila[$concepto] ?? 0);
                 }
                 $datos['monto_gpc'] = round($gpcFila, 2);
 
@@ -4778,8 +4948,9 @@ class IngresoConciliadoController extends Controller
             $totalesRecalculados = false;
  
             if ($request->boolean('recalcular_totales', true) && $filasGuardadas->count() > 0) {
-                $suma = function ($campo) use ($filasGuardadas) {
-                    return round((float) $filasGuardadas->sum($campo), 2);
+                // Totales del ingreso sin el pago directo / honorarios
+                $suma = function ($campo) use ($filasGuardadas, $pagosDirectosPorConcepto) {
+                    return round((float) $filasGuardadas->sum($campo) - ($pagosDirectosPorConcepto[$campo] ?? 0), 2);
                 };
  
                 $ingreso->impuestos        = $suma('impuestos');
@@ -4819,19 +4990,16 @@ class IngresoConciliadoController extends Controller
                 // Cambió el depósito sin recalcular totales: el saldo a favor / en contra sí cambia
                 $this->sincronizarSaldoFavor($ingreso, $filasGuardadas->count() > 0);
             }
-
-            // Control de Proveedores: proveedores, facturas, montos y estatus de pago del desglose
-            $avisoProveedores = $this->sincronizarCuentasPorPagar($ingreso->id);
-
+ 
             DB::commit();
-
+ 
             $ingresoActualizado = $this->obtenerIngresoParaDesglose($ingreso->id);
-
+ 
             return response()->json([
                 'success'   => true,
-                'message'   => ($totalesRecalculados
+                'message'   => $totalesRecalculados
                     ? 'Desglose guardado y totales del ingreso actualizados.'
-                    : 'Desglose guardado. Los totales del ingreso no se modificaron.') . $avisoProveedores,
+                    : 'Desglose guardado. Los totales del ingreso no se modificaron.',
                 'ingreso'   => $ingresoActualizado,
                 'tipo'      => $tipo,
                 'bloqueado' => $this->ingresoBloqueado($ingresoActualizado),
@@ -4897,6 +5065,7 @@ class IngresoConciliadoController extends Controller
                 }
             }
             $fila->detalle_maniobras = $this->normalizarDetalleManiobras($fila->detalle_maniobras ?? null);
+            $fila->pagos_directos = $this->normalizarPagosDirectos($fila->pagos_directos ?? null);
             return $fila;
         })->values();
     }
@@ -6594,6 +6763,7 @@ class IngresoConciliadoController extends Controller
                         'proveedor_maniobras' => $textoOp('proveedor_maniobras', 'proveedor_maniobras'),
                         'factura_maniobras'   => $textoOp('factura_maniobras', 'factura_maniobras'),
                         'detalle_maniobras' => $this->obtenerDetalleManiobras($op, $request, $totalElementos),
+                        'pagos_directos'      => ($pd = $this->normalizarPagosDirectos($op['pagos_directos'] ?? null)) ? json_encode($pd, JSON_UNESCAPED_UNICODE) : null,
                         'proveedor_flete'     => $textoOp('proveedor_flete', 'proveedor_flete'),
                         'factura_flete'       => $textoOp('factura_flete', 'factura_flete'),
                         'proveedor_muestras'  => $textoOp('proveedor_muestras', 'proveedor_muestras'),

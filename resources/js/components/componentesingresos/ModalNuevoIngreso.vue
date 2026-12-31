@@ -64,7 +64,7 @@
 
           <div class="col-span-2">
             <label class="block text-sm font-bold text-gray-500 uppercase mb-2">FECHA DE DEPÓSITO *</label>
-            <VueCtkDateTimePicker v-model="form.fecha" format="YYYY-MM-DD" formatted="YYYY-MM-DD" color="#1d4ed8"
+            <VueCtkDateTimePicker id="dtp-fecha-nuevo-ingreso" v-model="form.fecha" format="YYYY-MM-DD" formatted="YYYY-MM-DD" color="#1d4ed8"
               button-color="#1d4ed8" :only-date="true" label="Seleccione la fecha" class="text-lg">
             </VueCtkDateTimePicker>
           </div>
@@ -129,7 +129,7 @@
             </div>
             <div class="col-span-1">
               <label class="block text-sm font-bold text-gray-500 uppercase mb-2">MONTO DEPÓSITO ($) *</label>
-              <input v-model="form.monto_deposito" @input="alCambiarDeposito" type="number" step="0.01" placeholder="0.00"
+              <input v-calculadora v-model="form.monto_deposito" @input="alCambiarDeposito" type="number" step="0.01" placeholder="0.00"
                 class="w-full border border-gray-300 rounded-lg px-4 text-2xl font-black text-purple-700 focus:outline-none focus:border-gray-400 h-12 bg-white">
             </div>
           </div>
@@ -203,7 +203,7 @@
                   </td>
 
                   <td v-for="concepto in conceptos" :key="'td-' + fila._uid + '-' + concepto.key" class="px-3 py-3">
-                    <input type="number" step="0.01" v-model.number="fila[concepto.key]"
+                    <input v-calculadora type="number" step="0.01" v-model.number="vistaDe(fila)[concepto.key]"
                       :title="tituloCelda(fila, concepto.key)"
                       @input="editarCelda(fila, concepto.key)"
                       class="w-full px-3 py-2 border rounded-md text-right font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -276,7 +276,7 @@
               <div class="flex flex-col gap-3">
                 <div>
                   <label class="block text-sm font-bold text-amber-800 mb-1">Sin lista: número de contenedores</label>
-                  <input type="number" min="1" step="1" v-model.number="division.cantidad" :disabled="contenedoresPegados.length > 0"
+                  <input v-calculadora type="number" min="1" step="1" v-model.number="division.cantidad" :disabled="contenedoresPegados.length > 0"
                     class="w-full border border-amber-300 rounded-lg px-3 py-2 text-lg font-bold bg-white disabled:bg-gray-100">
                 </div>
                 <div class="p-3 rounded-lg bg-white border border-amber-200 text-sm">
@@ -328,7 +328,7 @@
                       {{ d.pendiente > 0 ? formatearDinero(d.pendiente) : 'Liquidada' }}
                     </td>
                     <td class="py-2 px-3 text-right">
-                      <input type="number" step="0.01" min="0" :max="d.pendiente" v-model.number="d.abono"
+                      <input v-calculadora type="number" step="0.01" min="0" :max="d.pendiente" v-model.number="d.abono"
                         :disabled="d.pendiente <= 0"
                         @input="seccion.alCambiar(false)" @change="seccion.alCambiar(true)"
                         class="w-40 border border-gray-300 rounded-lg px-3 py-2 text-right font-bold focus:outline-none focus:border-gray-800 disabled:bg-gray-100">
@@ -352,7 +352,7 @@
             </div>
             <div class="flex items-center gap-3 px-2">
               <label class="text-base text-yellow-700 font-bold uppercase">Saldo a favor:</label>
-              <input v-model.number="form.saldo_favor" @input="alCambiarSaldoFavor" type="number" step="0.01" min="0"
+              <input v-calculadora v-model.number="form.saldo_favor" @input="alCambiarSaldoFavor" type="number" step="0.01" min="0"
                 placeholder="0.00" title="Lo que el cliente depositó de más"
                 class="w-40 border border-yellow-300 bg-yellow-50 rounded-lg px-3 py-2 text-xl font-bold text-yellow-800 text-right focus:outline-none focus:border-yellow-500 disabled:bg-gray-100 disabled:cursor-not-allowed">
             </div>
@@ -449,15 +449,127 @@ const CAMPO_BUSQUEDA = {
   ganancia: 'ganancia'
 };
 
+// Conceptos que la tabla muestra sin el pago directo / honorarios
+const CLAVES_VISTA = ['monto_cfdi', 'anticipo', 'impuestos', 'eci', 'maniobras', 'flete', 'muestras', 'llc',
+  'garantias', 'desglose_naviera', 'pago_proveedor', 'ganancia'];
+
 const CAMPOS_PROVEEDOR = [
   'proveedor_maniobras', 'factura_maniobras', 'proveedor_flete', 'factura_flete',
-  'proveedor_muestras', 'factura_muestras', 'proveedor_llc', 'factura_llc'
+  'proveedor_muestras', 'factura_muestras', 'proveedor_llc', 'factura_llc',
+  // Estatus del Sheet (PAGO DIRECTO / HONORARIOS) para que el desglose y el Excel lo muestren en su renglón
+  'estatus_pago_maniobras', 'estatus_pago_flete', 'estatus_pago_muestras', 'estatus_pago_llc'
 ];
 
 let contadorUid = 0;
 
+// =====================================================================
+// v-calculadora: en los campos de monto se puede escribir 50+50, 50-25, 5*10, 50/5, (100+20)*2…
+// La operación se resuelve al salir del campo o con Enter. Sin eval(): solo números, + - * / y paréntesis.
+// =====================================================================
+function evaluarExpresion(texto) {
+  const limpio = String(texto == null ? '' : texto).replace(/[$,\s]/g, '').replace(/x/gi, '*');
+  // Solo se calcula si hay una operación (un "-" inicial es solo un negativo)
+  if (!limpio || !/[0-9.)]\s*[+\-*/]/.test(limpio) || /[^0-9.+\-*/()]/.test(limpio)) {
+    return null;
+  }
+  let i = 0;
+  const ver = () => limpio[i];
+  const numero = () => {
+    const inicio = i;
+    while (i < limpio.length && /[0-9.]/.test(limpio[i])) i++;
+    const valor = parseFloat(limpio.slice(inicio, i));
+    if (isNaN(valor)) throw new Error('número inválido');
+    return valor;
+  };
+  const factor = () => {
+    if (ver() === '-') { i++; return -factor(); }
+    if (ver() === '+') { i++; return factor(); }
+    if (ver() === '(') {
+      i++;
+      const valor = suma();
+      if (ver() !== ')') throw new Error('falta )');
+      i++;
+      return valor;
+    }
+    return numero();
+  };
+  const producto = () => {
+    let valor = factor();
+    while (ver() === '*' || ver() === '/') {
+      const op = limpio[i++];
+      const derecho = factor();
+      if (op === '/' && derecho === 0) throw new Error('división entre cero');
+      valor = op === '*' ? valor * derecho : valor / derecho;
+    }
+    return valor;
+  };
+  const suma = () => {
+    let valor = producto();
+    while (ver() === '+' || ver() === '-') {
+      const op = limpio[i++];
+      const derecho = producto();
+      valor = op === '+' ? valor + derecho : valor - derecho;
+    }
+    return valor;
+  };
+  try {
+    const resultado = suma();
+    if (i !== limpio.length || !isFinite(resultado)) return null;
+    return Math.round(resultado * 100) / 100;
+  } catch (e) {
+    return null;
+  }
+}
+
+const calculadora = {
+  bind(el) {
+    if (el.tagName !== 'INPUT') return;
+    // type="number" no deja escribir "+" ni "*": se cambia a texto con teclado numérico
+    if (el.type === 'number') {
+      el.type = 'text';
+      el.setAttribute('inputmode', 'decimal');
+      el.setAttribute('autocomplete', 'off');
+    }
+    let avisando = false;
+    const resolver = () => {
+      const resultado = evaluarExpresion(el.value);
+      if (resultado === null) return;
+      el.value = String(resultado);
+      // Avisa a v-model y a los @input / @change del campo
+      avisando = true;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      avisando = false;
+    };
+    const alTeclear = (e) => {
+      if (e.key === 'Enter') resolver();
+    };
+    // Mientras se escribe una operación (500+50…) no se avisa a v-model ni a los @input:
+    // así el campo no se recalcula a medias (p. ej. el monto depósito) ni Vue reemplaza el texto que se está escribiendo.
+    const retenerMientrasOpera = (e) => {
+      if (!avisando && /[0-9.)]\s*[+\-*/xX]|\(/.test(String(el.value || '').replace(/[$,\s]/g, ''))) {
+        e.stopImmediatePropagation();
+      }
+    };
+    el.addEventListener('input', retenerMientrasOpera, true);
+    el.addEventListener('change', retenerMientrasOpera, true);
+    el.addEventListener('blur', resolver);
+    el.addEventListener('keydown', alTeclear);
+    el.__calculadora = { resolver, alTeclear, retenerMientrasOpera };
+  },
+  unbind(el) {
+    if (!el.__calculadora) return;
+    el.removeEventListener('input', el.__calculadora.retenerMientrasOpera, true);
+    el.removeEventListener('change', el.__calculadora.retenerMientrasOpera, true);
+    el.removeEventListener('blur', el.__calculadora.resolver);
+    el.removeEventListener('keydown', el.__calculadora.alTeclear);
+    delete el.__calculadora;
+  }
+};
+
 export default {
   name: 'ModalNuevoIngreso',
+  directives: { calculadora },
   components: { Multiselect, VueCtkDateTimePicker },
   props: {
     opcionesSucursal: Array,
@@ -583,7 +695,8 @@ export default {
     sumas() {
       const totales = {};
       CAMPOS_NUMERICOS.forEach(campo => {
-        totales[campo] = this.redondear2(this.filas.reduce((acc, f) => acc + this.aNumero(f[campo]), 0));
+        // Sin el pago directo / honorarios (se queda en su concepto, pero no suma)
+        totales[campo] = this.redondear2(this.filas.reduce((acc, f) => acc + this.aNumero(f[campo]) - this.pagoDirectoDe(f, campo), 0));
       });
       return totales;
     },
@@ -793,6 +906,14 @@ export default {
     }
   },
   watch: {
+    // Si cambia el total del desglose (editar un monto, resolver 400+50…), el depósito lo sigue:
+    // depósito = desglose + saldo a favor. Al escribir el depósito, el saldo a favor absorbe la diferencia.
+    sumaTotal() {
+      if (this.filas.length === 0) {
+        return;
+      }
+      this.sincronizarDepositoConAbonos();
+    },
     opcionesCliente: {
       immediate: true,
       handler(newVal) {
@@ -911,7 +1032,8 @@ export default {
         folio_factura: '',
         honorarios_facturado: 0,
         gpc_facturado: 0,
-        detalle_maniobras: []
+        detalle_maniobras: [],
+        pagos_directos: []             // PAGO DIRECTO / HONORARIOS del Sheet: no suman, van a Pagos a proveedores
       };
       CAMPOS_NUMERICOS.forEach(campo => {
         fila[campo] = 0;
@@ -1165,7 +1287,50 @@ export default {
     },
 
     gpcFila(fila) {
-      return this.redondear2(this.conceptosGpc.reduce((acc, k) => acc + this.aNumero(fila[k]), 0));
+      return this.redondear2(this.conceptosGpc.reduce((acc, k) => acc + this.aNumero(fila[k]) - this.pagoDirectoDe(fila, k), 0));
+    },
+
+    // Vista de los montos para la tabla "Montos por operación": cada concepto SIN el pago directo / honorarios.
+    // El monto completo se queda en la fila (lo usan Pagos a proveedores, el Excel y el correo); al escribir en la
+    // tabla se guarda lo escrito + el pago directo de ese concepto.
+    vistaDe(fila) {
+      if (!fila.__vista) {
+        const vm = this;
+        const vista = {};
+        CLAVES_VISTA.forEach(clave => {
+          Object.defineProperty(vista, clave, {
+            enumerable: true,
+            configurable: true,
+            get() {
+              const pd = vm.pagoDirectoDe(fila, clave);
+              return pd ? vm.redondear2(vm.aNumero(fila[clave]) - pd) : fila[clave];
+            },
+            set(valor) {
+              const pd = vm.pagoDirectoDe(fila, clave);
+              fila[clave] = pd ? vm.redondear2(vm.aNumero(valor) + pd) : valor;
+            }
+          });
+        });
+        Object.defineProperty(fila, '__vista', { value: vista, enumerable: false });
+      }
+      return fila.__vista;
+    },
+
+    // Monto de un concepto con estatus PAGO DIRECTO / HONORARIOS en el Sheet: se ve en su renglón, pero no suma
+    pagoDirectoDe(fila, campo) {
+      const clave = (pd) => {
+        const c = String(pd.clave || pd.concepto || '').toUpperCase();
+        if (c.includes('IMPUEST')) return 'impuestos';
+        if (c === 'ECI' || c.includes('ECI')) return 'eci';
+        if (c.includes('MANIOBRA') || c.includes('FERROVIARIA') || c.includes('FUMIGACI')) return 'maniobras';
+        if (c.includes('FLETE')) return 'flete';
+        if (c.includes('MUESTRA')) return 'muestras';
+        if (c.includes('LLC')) return 'llc';
+        return null;
+      };
+      return this.redondear2((fila.pagos_directos || [])
+        .filter(pd => clave(pd) === campo)
+        .reduce((acc, pd) => acc + this.aNumero(pd.monto), 0));
     },
 
     // Celdas que se calculan solas: ganancia y lo que sale de los abonos a factura / nota
@@ -1200,7 +1365,7 @@ export default {
           ? 'bg-amber-50 border-amber-300 text-gray-800'
           : 'bg-blue-50 border-blue-200 text-gray-800';
       }
-      return this.aNumero(fila[campo]) > 0
+      return this.aNumero(this.vistaDe(fila)[campo]) > 0
         ? 'bg-emerald-50 border-emerald-300 text-gray-800'
         : 'border-gray-300 text-gray-800';
     },
@@ -1210,6 +1375,8 @@ export default {
       if (this.esTransportactics && campo !== 'ganancia' && !fila._manual.ganancia) {
         fila.ganancia = this.redondear2(this.aNumero(fila.flete) - this.aNumero(fila.pago_proveedor));
       }
+      // El depósito sigue al desglose (desglose + saldo a favor), igual que al desglosar
+      this.$nextTick(() => this.sincronizarDepositoConAbonos());
     },
 
     // ==========================================
@@ -1291,6 +1458,7 @@ export default {
           fila.honorarios_facturado = this.aNumero(op.honorarios_facturado);
           fila.gpc_facturado = this.aNumero(op.gpc_facturado);
           fila.detalle_maniobras = op.detalle_maniobras || [];
+          fila.pagos_directos = Array.isArray(op.pagos_directos) ? op.pagos_directos : [];
           CAMPOS_PROVEEDOR.forEach(campo => {
             fila[campo] = op[campo] || null;
           });
@@ -1322,6 +1490,9 @@ export default {
           fila._base.monto_cfdi = 0;
         }
         fila.detalle_maniobras = datos.detalle_maniobras || fila.detalle_maniobras;
+        if (Array.isArray(datos.pagos_directos) && datos.pagos_directos.length) {
+          fila.pagos_directos = datos.pagos_directos;
+        }
         CAMPOS_PROVEEDOR.forEach(campo => {
           fila[campo] = datos[campo] || fila[campo];
         });
@@ -1781,8 +1952,9 @@ export default {
         filas[0][campo] = this.redondear2(this.aNumero(this.form.monto_deposito));
       }
 
-      const sumar = (campo) => this.redondear2(filas.reduce((acc, f) => acc + this.aNumero(f[campo]), 0));
-      const gpcDe = (fila) => this.redondear2(this.conceptosGpc.reduce((acc, k) => acc + this.aNumero(fila[k]), 0));
+      // Totales y GPC sin el pago directo / honorarios (el monto se queda en su concepto del renglón)
+      const sumar = (campo) => this.redondear2(filas.reduce((acc, f) => acc + this.aNumero(f[campo]) - this.pagoDirectoDe(f, campo), 0));
+      const gpcDe = (fila) => this.redondear2(this.conceptosGpc.reduce((acc, k) => acc + this.aNumero(fila[k]) - this.pagoDirectoDe(fila, k), 0));
 
       const payload = { ...this.form };
 
@@ -1867,7 +2039,8 @@ export default {
           honorarios_facturado: this.aNumero(f.honorarios_facturado),
           gpc_facturado: this.aNumero(f.gpc_facturado),
           honorarios: this.redondear2(montoCfdi),
-          detalle_maniobras: f.detalle_maniobras && f.detalle_maniobras.length ? f.detalle_maniobras : null
+          detalle_maniobras: f.detalle_maniobras && f.detalle_maniobras.length ? f.detalle_maniobras : null,
+          pagos_directos: f.pagos_directos && f.pagos_directos.length ? f.pagos_directos : null
         };
         CAMPOS_NUMERICOS.filter(c => c !== 'monto_cfdi').forEach(campo => {
           operacion[campo] = this.redondear2(this.aNumero(f[campo]));
