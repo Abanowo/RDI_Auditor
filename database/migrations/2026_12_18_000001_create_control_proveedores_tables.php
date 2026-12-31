@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Schema;
  *
  *   ordenes_pago             órdenes de pago por proveedor (2 aprobaciones)
  *   orden_pago_aprobaciones  quién aprobó o rechazó cada orden y cuándo
- *   cuentas_por_pagar        líneas de nota de cargo del ingreso (maniobras, flete, muestras, LLC)
+ *   cuentas_por_pagar_proveedores  líneas de nota de cargo del ingreso (maniobras, flete, muestras, LLC)
  *   facturas_proveedor       PDF/XML del proveedor subidos a mano por folio
  *
  * Se crean en este orden por las llaves foráneas y se eliminan al revés.
@@ -20,6 +20,7 @@ class CreateControlProveedoresTables extends Migration
     {
         // 1. Órdenes de pago
         Schema::create('ordenes_pago', function (Blueprint $table) {
+            $table->engine = 'InnoDB'; // InnoDB: sin esto MariaDB puede ignorar las llaves foráneas
             $table->id();
             $table->string('folio', 30)->unique();
             $table->string('proveedor');
@@ -52,6 +53,7 @@ class CreateControlProveedoresTables extends Migration
 
         // 2. Aprobaciones de cada orden
         Schema::create('orden_pago_aprobaciones', function (Blueprint $table) {
+            $table->engine = 'InnoDB'; // InnoDB: sin esto MariaDB puede ignorar las llaves foráneas
             $table->id();
             $table->unsignedBigInteger('orden_pago_id');
             $table->unsignedBigInteger('user_id');
@@ -67,7 +69,8 @@ class CreateControlProveedoresTables extends Migration
         });
 
         // 3. Cuentas por pagar (una por línea del desglose del ingreso)
-        Schema::create('cuentas_por_pagar', function (Blueprint $table) {
+        Schema::create('cuentas_por_pagar_proveedores', function (Blueprint $table) {
+            $table->engine = 'InnoDB'; // InnoDB: sin esto MariaDB puede ignorar las llaves foráneas
             $table->id();
             // sha1(ingreso_id|referencia|concepto|linea|subconcepto): identifica la línea del desglose
             $table->char('clave', 40)->unique();
@@ -108,6 +111,7 @@ class CreateControlProveedoresTables extends Migration
 
         // 4. Facturas del proveedor (se ligan por proveedor + folio, no por orden)
         Schema::create('facturas_proveedor', function (Blueprint $table) {
+            $table->engine = 'InnoDB'; // InnoDB: sin esto MariaDB puede ignorar las llaves foráneas
             $table->id();
             $table->string('proveedor');
             $table->string('folio');                 // como viene en la cuenta ("GS 070332")
@@ -128,7 +132,7 @@ class CreateControlProveedoresTables extends Migration
     public function down()
     {
         Schema::dropIfExists('facturas_proveedor');
-        Schema::dropIfExists('cuentas_por_pagar');
+        Schema::dropIfExists('cuentas_por_pagar_proveedores');
         Schema::dropIfExists('orden_pago_aprobaciones');
         Schema::dropIfExists('ordenes_pago');
     }

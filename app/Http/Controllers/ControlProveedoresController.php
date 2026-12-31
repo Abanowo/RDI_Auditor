@@ -79,60 +79,60 @@ class ControlProveedoresController extends Controller
             $sucursal      = strtoupper($request->input('sucursal', 'TODAS'));
 
             $query = CuentaPorPagar::query()
-                ->join('ingresos_conciliados as i', 'i.id', '=', 'cuentas_por_pagar.ingreso_id')
+                ->join('ingresos_conciliados as i', 'i.id', '=', 'cuentas_por_pagar_proveedores.ingreso_id')
                 ->leftJoin('empresas as e', 'e.id', '=', 'i.cliente_id')
-                ->leftJoin('ordenes_pago as o', 'o.id', '=', 'cuentas_por_pagar.orden_pago_id')
-                ->where('cuentas_por_pagar.estatus', '!=', CuentaPorPagar::PAGADA_FUERA)
+                ->leftJoin('ordenes_pago as o', 'o.id', '=', 'cuentas_por_pagar_proveedores.orden_pago_id')
+                ->where('cuentas_por_pagar_proveedores.estatus', '!=', CuentaPorPagar::PAGADA_FUERA)
                 ->select(
-                    'cuentas_por_pagar.*',
+                    'cuentas_por_pagar_proveedores.*',
                     DB::raw('COALESCE(e.nombre, i.cliente) as cliente_nombre'),
                     'i.fecha as fecha_ingreso',
                     'o.folio as orden_folio'
                 );
 
             if (array_key_exists($concepto, CuentasPorPagarService::CONCEPTOS)) {
-                $query->where('cuentas_por_pagar.concepto', $concepto);
+                $query->where('cuentas_por_pagar_proveedores.concepto', $concepto);
             } elseif ($concepto !== 'GENERAL') {
                 // Concepto desconocido: no se muestra nada
                 $query->whereRaw('1 = 0');
             }
 
             if (in_array($tipoOperacion, ['IMPO', 'EXPO'], true)) {
-                $query->where('cuentas_por_pagar.tipo_operacion', $tipoOperacion);
+                $query->where('cuentas_por_pagar_proveedores.tipo_operacion', $tipoOperacion);
             }
 
             if ($sucursal !== 'TODAS' && $sucursal !== '') {
-                $query->where('cuentas_por_pagar.sucursal', 'LIKE', "%{$sucursal}%");
+                $query->where('cuentas_por_pagar_proveedores.sucursal', 'LIKE', "%{$sucursal}%");
             }
 
             if ($request->filled('pedimento')) {
                 $texto = trim($request->pedimento);
                 $query->where(function ($q) use ($texto) {
-                    $q->where('cuentas_por_pagar.pedimento', 'LIKE', "%{$texto}%")
-                        ->orWhere('cuentas_por_pagar.referencia', 'LIKE', "%{$texto}%")
-                        ->orWhere('cuentas_por_pagar.folio_sc', 'LIKE', "%{$texto}%");
+                    $q->where('cuentas_por_pagar_proveedores.pedimento', 'LIKE', "%{$texto}%")
+                        ->orWhere('cuentas_por_pagar_proveedores.referencia', 'LIKE', "%{$texto}%")
+                        ->orWhere('cuentas_por_pagar_proveedores.folio_sc', 'LIKE', "%{$texto}%");
                 });
             }
 
             if ($request->filled('fInte')) {
                 $texto = trim($request->fInte);
                 $query->where(function ($q) use ($texto) {
-                    $q->where('cuentas_por_pagar.factura_proveedor', 'LIKE', "%{$texto}%")
-                        ->orWhere('cuentas_por_pagar.factura_interna', 'LIKE', "%{$texto}%")
-                        ->orWhere('cuentas_por_pagar.folio_sc', 'LIKE', "%{$texto}%");
+                    $q->where('cuentas_por_pagar_proveedores.factura_proveedor', 'LIKE', "%{$texto}%")
+                        ->orWhere('cuentas_por_pagar_proveedores.factura_interna', 'LIKE', "%{$texto}%")
+                        ->orWhere('cuentas_por_pagar_proveedores.folio_sc', 'LIKE', "%{$texto}%");
                 });
             }
 
             if ($request->filled('proveedor')) {
-                $query->where('cuentas_por_pagar.proveedor', mb_strtoupper(trim($request->proveedor), 'UTF-8'));
+                $query->where('cuentas_por_pagar_proveedores.proveedor', mb_strtoupper(trim($request->proveedor), 'UTF-8'));
             }
 
             // facturado / sin_facturar = la agencia ya emitió su factura de honorarios (folio SC)
             if ($request->input('status') === 'facturado') {
-                $query->whereNotNull('cuentas_por_pagar.folio_sc')->where('cuentas_por_pagar.folio_sc', '!=', '');
+                $query->whereNotNull('cuentas_por_pagar_proveedores.folio_sc')->where('cuentas_por_pagar_proveedores.folio_sc', '!=', '');
             } elseif ($request->input('status') === 'sin_facturar') {
                 $query->where(function ($q) {
-                    $q->whereNull('cuentas_por_pagar.folio_sc')->orWhere('cuentas_por_pagar.folio_sc', '');
+                    $q->whereNull('cuentas_por_pagar_proveedores.folio_sc')->orWhere('cuentas_por_pagar_proveedores.folio_sc', '');
                 });
             }
 
@@ -141,7 +141,7 @@ class ControlProveedoresController extends Controller
 
             $cuentas = $query
                 ->orderBy('i.created_at', 'desc')
-                ->orderBy('cuentas_por_pagar.id', 'desc')
+                ->orderBy('cuentas_por_pagar_proveedores.id', 'desc')
                 ->limit(500)
                 ->get()
                 ->map(fn($c) => $this->filaCuenta($c));
@@ -316,11 +316,11 @@ class ControlProveedoresController extends Controller
         }
 
         $cuentas = CuentaPorPagar::query()
-            ->join('ingresos_conciliados as i', 'i.id', '=', 'cuentas_por_pagar.ingreso_id')
+            ->join('ingresos_conciliados as i', 'i.id', '=', 'cuentas_por_pagar_proveedores.ingreso_id')
             ->leftJoin('empresas as e', 'e.id', '=', 'i.cliente_id')
-            ->where('cuentas_por_pagar.orden_pago_id', $orden->id)
-            ->select('cuentas_por_pagar.*', DB::raw('COALESCE(e.nombre, i.cliente) as cliente_nombre'), 'i.fecha as fecha_ingreso')
-            ->orderBy('cuentas_por_pagar.factura_proveedor')
+            ->where('cuentas_por_pagar_proveedores.orden_pago_id', $orden->id)
+            ->select('cuentas_por_pagar_proveedores.*', DB::raw('COALESCE(e.nombre, i.cliente) as cliente_nombre'), 'i.fecha as fecha_ingreso')
+            ->orderBy('cuentas_por_pagar_proveedores.factura_proveedor')
             ->orderBy('i.fecha')
             ->get();
 
@@ -882,21 +882,21 @@ class ControlProveedoresController extends Controller
     public function resumenProveedores(Request $request)
     {
         try {
-            $expProveedor = "COALESCE(NULLIF(cuentas_por_pagar.proveedor, ''), 'SIN ASIGNAR')";
-            $sinFactura = "(cuentas_por_pagar.factura_proveedor IS NULL OR cuentas_por_pagar.factura_proveedor = '')";
+            $expProveedor = "COALESCE(NULLIF(cuentas_por_pagar_proveedores.proveedor, ''), 'SIN ASIGNAR')";
+            $sinFactura = "(cuentas_por_pagar_proveedores.factura_proveedor IS NULL OR cuentas_por_pagar_proveedores.factura_proveedor = '')";
 
             $pendientes = $this->queryCuentas($request, [CuentaPorPagar::PENDIENTE])
                 ->selectRaw("
                     {$expProveedor} as proveedor_grupo,
                     COUNT(*) as cuentas,
                     COUNT(DISTINCT COALESCE(i.cliente_id, i.cliente)) as clientes,
-                    COUNT(DISTINCT cuentas_por_pagar.ingreso_id, cuentas_por_pagar.referencia) as operaciones,
-                    COUNT(DISTINCT NULLIF(cuentas_por_pagar.factura_proveedor, '')) as facturas,
-                    SUM(CASE WHEN cuentas_por_pagar.moneda = 'USD' THEN 0 ELSE cuentas_por_pagar.monto END) as por_ordenar_mxn,
-                    SUM(CASE WHEN cuentas_por_pagar.moneda = 'USD' THEN cuentas_por_pagar.monto ELSE 0 END) as por_ordenar_usd,
+                    COUNT(DISTINCT cuentas_por_pagar_proveedores.ingreso_id, cuentas_por_pagar_proveedores.referencia) as operaciones,
+                    COUNT(DISTINCT NULLIF(cuentas_por_pagar_proveedores.factura_proveedor, '')) as facturas,
+                    SUM(CASE WHEN cuentas_por_pagar_proveedores.moneda = 'USD' THEN 0 ELSE cuentas_por_pagar_proveedores.monto END) as por_ordenar_mxn,
+                    SUM(CASE WHEN cuentas_por_pagar_proveedores.moneda = 'USD' THEN cuentas_por_pagar_proveedores.monto ELSE 0 END) as por_ordenar_usd,
                     SUM(CASE WHEN {$sinFactura} THEN 1 ELSE 0 END) as sin_factura,
-                    SUM(CASE WHEN {$sinFactura} AND cuentas_por_pagar.moneda <> 'USD' THEN cuentas_por_pagar.monto ELSE 0 END) as sin_factura_mxn,
-                    SUM(CASE WHEN {$sinFactura} AND cuentas_por_pagar.moneda = 'USD' THEN cuentas_por_pagar.monto ELSE 0 END) as sin_factura_usd,
+                    SUM(CASE WHEN {$sinFactura} AND cuentas_por_pagar_proveedores.moneda <> 'USD' THEN cuentas_por_pagar_proveedores.monto ELSE 0 END) as sin_factura_mxn,
+                    SUM(CASE WHEN {$sinFactura} AND cuentas_por_pagar_proveedores.moneda = 'USD' THEN cuentas_por_pagar_proveedores.monto ELSE 0 END) as sin_factura_usd,
                     MIN(COALESCE(i.fecha, DATE(i.created_at))) as mas_antigua
                 ")
                 ->groupBy('proveedor_grupo')
@@ -907,8 +907,8 @@ class ControlProveedoresController extends Controller
                 ->selectRaw("
                     {$expProveedor} as proveedor_grupo,
                     COUNT(*) as cuentas,
-                    SUM(CASE WHEN cuentas_por_pagar.moneda = 'USD' THEN 0 ELSE cuentas_por_pagar.monto END) as en_orden_mxn,
-                    SUM(CASE WHEN cuentas_por_pagar.moneda = 'USD' THEN cuentas_por_pagar.monto ELSE 0 END) as en_orden_usd
+                    SUM(CASE WHEN cuentas_por_pagar_proveedores.moneda = 'USD' THEN 0 ELSE cuentas_por_pagar_proveedores.monto END) as en_orden_mxn,
+                    SUM(CASE WHEN cuentas_por_pagar_proveedores.moneda = 'USD' THEN cuentas_por_pagar_proveedores.monto ELSE 0 END) as en_orden_usd
                 ")
                 ->groupBy('proveedor_grupo')
                 ->get()
@@ -994,15 +994,15 @@ class ControlProveedoresController extends Controller
 
         $cuentas = $query
             ->leftJoin('empresas as e', 'e.id', '=', 'i.cliente_id')
-            ->leftJoin('ordenes_pago as o', 'o.id', '=', 'cuentas_por_pagar.orden_pago_id')
+            ->leftJoin('ordenes_pago as o', 'o.id', '=', 'cuentas_por_pagar_proveedores.orden_pago_id')
             ->select(
-                'cuentas_por_pagar.*',
+                'cuentas_por_pagar_proveedores.*',
                 DB::raw('COALESCE(e.nombre, i.cliente) as cliente_nombre'),
                 'i.fecha as fecha_ingreso',
                 'o.folio as orden_folio'
             )
             ->orderBy('i.fecha')
-            ->orderBy('cuentas_por_pagar.id')
+            ->orderBy('cuentas_por_pagar_proveedores.id')
             ->get();
 
         $requiereFactura = (bool) config('pagos_proveedores.requiere_factura_proveedor', true);
@@ -1046,8 +1046,8 @@ class ControlProveedoresController extends Controller
             $requiereFactura = (bool) config('pagos_proveedores.requiere_factura_proveedor', true);
 
             $pendientes = $this->queryCuentas($request, [CuentaPorPagar::PENDIENTE])
-                ->where('cuentas_por_pagar.proveedor', $proveedor)
-                ->select('cuentas_por_pagar.id', 'cuentas_por_pagar.factura_proveedor')
+                ->where('cuentas_por_pagar_proveedores.proveedor', $proveedor)
+                ->select('cuentas_por_pagar_proveedores.id', 'cuentas_por_pagar_proveedores.factura_proveedor')
                 ->get();
 
             $listas = $pendientes->filter(fn($c) => !$requiereFactura || !empty($c->factura_proveedor));
@@ -1137,25 +1137,25 @@ class ControlProveedoresController extends Controller
         $tipoOperacion = strtoupper($request->input('tipo_operacion', 'TODOS'));
         $sucursal = strtoupper($request->input('sucursal', 'TODAS'));
         $query = CuentaPorPagar::query()
-            ->join('ingresos_conciliados as i', 'i.id', '=', 'cuentas_por_pagar.ingreso_id')
-            ->whereIn('cuentas_por_pagar.estatus', $estatus);
+            ->join('ingresos_conciliados as i', 'i.id', '=', 'cuentas_por_pagar_proveedores.ingreso_id')
+            ->whereIn('cuentas_por_pagar_proveedores.estatus', $estatus);
 
         $this->filtrarFechaRegistro($query, $request);
 
         return $query
-            ->when(array_key_exists($concepto, CuentasPorPagarService::CONCEPTOS), fn($q) => $q->where('cuentas_por_pagar.concepto', $concepto))
+            ->when(array_key_exists($concepto, CuentasPorPagarService::CONCEPTOS), fn($q) => $q->where('cuentas_por_pagar_proveedores.concepto', $concepto))
             ->when(!array_key_exists($concepto, CuentasPorPagarService::CONCEPTOS) && $concepto !== 'GENERAL', fn($q) => $q->whereRaw('1 = 0'))
-            ->when(in_array($tipoOperacion, ['IMPO', 'EXPO'], true), fn($q) => $q->where('cuentas_por_pagar.tipo_operacion', $tipoOperacion))
-            ->when($sucursal !== 'TODAS' && $sucursal !== '', fn($q) => $q->where('cuentas_por_pagar.sucursal', 'LIKE', "%{$sucursal}%"));
+            ->when(in_array($tipoOperacion, ['IMPO', 'EXPO'], true), fn($q) => $q->where('cuentas_por_pagar_proveedores.tipo_operacion', $tipoOperacion))
+            ->when($sucursal !== 'TODAS' && $sucursal !== '', fn($q) => $q->where('cuentas_por_pagar_proveedores.sucursal', 'LIKE', "%{$sucursal}%"));
     }
 
     private function filtrarProveedor($query, string $proveedor): void
     {
         $proveedor = mb_strtoupper(trim($proveedor), 'UTF-8');
         if ($proveedor === 'SIN ASIGNAR') {
-            $query->where(fn($q) => $q->whereNull('cuentas_por_pagar.proveedor')->orWhere('cuentas_por_pagar.proveedor', ''));
+            $query->where(fn($q) => $q->whereNull('cuentas_por_pagar_proveedores.proveedor')->orWhere('cuentas_por_pagar_proveedores.proveedor', ''));
         } else {
-            $query->where('cuentas_por_pagar.proveedor', $proveedor);
+            $query->where('cuentas_por_pagar_proveedores.proveedor', $proveedor);
         }
     }
 

@@ -171,11 +171,11 @@ class PaqueteOrdenPagoService
         $orden->loadMissing('aprobaciones');
 
         $cuentas = CuentaPorPagar::query()
-            ->join('ingresos_conciliados as i', 'i.id', '=', 'cuentas_por_pagar.ingreso_id')
+            ->join('ingresos_conciliados as i', 'i.id', '=', 'cuentas_por_pagar_proveedores.ingreso_id')
             ->leftJoin('empresas as e', 'e.id', '=', 'i.cliente_id')
-            ->where('cuentas_por_pagar.orden_pago_id', $orden->id)
-            ->select('cuentas_por_pagar.*', DB::raw('COALESCE(e.nombre, i.cliente) as cliente_nombre'), 'i.fecha as fecha_ingreso')
-            ->orderBy('cuentas_por_pagar.factura_proveedor')
+            ->where('cuentas_por_pagar_proveedores.orden_pago_id', $orden->id)
+            ->select('cuentas_por_pagar_proveedores.*', DB::raw('COALESCE(e.nombre, i.cliente) as cliente_nombre'), 'i.fecha as fecha_ingreso')
+            ->orderBy('cuentas_por_pagar_proveedores.factura_proveedor')
             ->orderBy('i.fecha')
             ->get();
 

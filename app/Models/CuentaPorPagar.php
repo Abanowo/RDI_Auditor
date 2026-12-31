@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class CuentaPorPagar extends Model
 {
-    protected $table = 'cuentas_por_pagar';
+    protected $table = 'cuentas_por_pagar_proveedores';
 
     protected $fillable = [
         'clave', 'ingreso_id', 'referencia', 'operacion_id', 'operacion_type', 'tipo_operacion',
